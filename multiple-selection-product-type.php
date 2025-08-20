@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.3.1
+ * Version: 2.3.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -795,7 +795,7 @@ add_action( 'woocommerce_single_product_summary', function() {
 	?>
 	<form class="cart" action="<?php echo esc_url( apply_filters( 'woocommerce_add_to_cart_form_action', $product->get_permalink() ) ); ?>" method="post" enctype='multipart/form-data'>
 		<div class="quantity-tabs" style="margin-bottom:20px;">
-			<p><?php esc_html_e( 'Select Quantity option Test', 'woocommerce' ); ?></p>
+			<p><?php esc_html_e( 'Select Quantity option', 'woocommerce' ); ?></p>
 			<?php foreach ( $quantities as $key => $qty ) : ?>
 				<button type="button" class="qty-tab" data-key="<?php echo esc_attr( $key ); ?>" data-pieces="<?php echo esc_attr( $qty['pieces'] ?? '' ); ?>" data-price="<?php echo esc_attr( $qty['price'] ?? '' ); ?>" style="margin-right:10px;padding:8px 16px;background:#f1f1f1;border:1px solid #ccc;cursor:pointer;"><?php echo esc_html( $qty['title'] ?? '' ); ?></button>
 			<?php endforeach; ?>
