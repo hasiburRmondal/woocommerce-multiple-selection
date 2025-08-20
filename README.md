@@ -24,7 +24,7 @@ Reduces stock when order is placed.
 Restores stock if order is cancelled, refunded, or failed.
 3. Notify Me System
 Customers can request notification when a flavor is back in stock.
-Custom DB table wp_ms_notify_requests stores requests.
+Custom DB table stores requests.
 Automatic email triggers:
 When stock transitions from 0 to >0.
 When Buy Back Order is enabled (immediate email).
@@ -60,7 +60,7 @@ Flavor options (SKU, stock, Buy Back).
 Enable Split Flavor Mode if using suffix-based nic strength.
 Notification Workflow
 User selects Notify Me for out-of-stock flavor.
-Request stored in ms_notify_requests table.
+Request stored in db table.
 Email triggered:
 Immediately if Buy Back enabled.
 When stock updated from 0 → positive.
