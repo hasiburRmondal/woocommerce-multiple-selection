@@ -1,0 +1,1678 @@
+<?php
+/**
+ * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
+ * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
+ * Version: 2.3.0
+ * Author: TechiEvolve
+ * Author URI: https://techievolve.com/
+ * Text Domain: woocommerce-multiple-selection
+ * Requires at least: 6.0
+ * Requires PHP: 7.4
+ *
+ * @package WooCommerce_Multiple_Selection
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * ---------------------------------------------------------------------
+ * Constants & Bootstrap
+ * ---------------------------------------------------------------------
+ */
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.3.0' );
+define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
+define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
+define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
+
+/**
+ * Load textdomain
+ */
+add_action( 'init', function() {
+	load_plugin_textdomain( 'woocommerce-multiple-selection', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
+} );
+
+/**
+ * WooCommerce dependency check
+ */
+function ms_wc_is_active() {
+	return class_exists( 'WooCommerce' );
+}
+
+add_action( 'admin_init', function() {
+	if ( ! ms_wc_is_active() ) {
+		add_action( 'admin_notices', function() {
+			echo '<div class="notice notice-error"><p><strong>WooCommerce Multiple Selection Product Type</strong> requires WooCommerce to be active.</p></div>';
+		} );
+	}
+} );
+
+/**
+ * ---------------------------------------------------------------------
+ * Activation: DB table (notify) + rewrite flush
+ * ---------------------------------------------------------------------
+ */
+register_activation_hook( __FILE__, 'ms_create_notify_table' );
+register_activation_hook( __FILE__, function() {
+	flush_rewrite_rules();
+} );
+
+register_deactivation_hook( __FILE__, function() {
+	flush_rewrite_rules();
+} );
+
+// Row action link: Settings
+add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links) {
+    $url = admin_url('admin.php?page=ms-multi-selection');
+    $settings_link = '<a href="' . esc_url($url) . '">' . esc_html__('Settings', 'woocommerce-multiple-selection') . '</a>';
+    array_unshift($links, $settings_link); // put before "Deactivate"
+    return $links;
+});
+
+// Row meta links (under the description)
+add_filter('plugin_row_meta', function ($links, $file) {
+    if ($file === plugin_basename(__FILE__)) {
+        $links[] = '<a href="https://techievolve.com/" target="_blank" rel="noopener">' . esc_html__('Support', 'woocommerce-multiple-selection') . '</a>';
+        $links[] = '<a href="https://techievolve.com/" target="_blank" rel="noopener">' . esc_html__('Docs', 'woocommerce-multiple-selection') . '</a>';
+    }
+    return $links;
+}, 10, 2);
+
+/**
+ * ---------------------------------------------------------------------
+ * Utility: Get selected taxonomy
+ * ---------------------------------------------------------------------
+ */
+function ms_get_flavor_taxonomy( $product_id ) {
+	$tax = get_post_meta( $product_id, '_custom_flavor_taxonomy', true );
+	return $tax ? $tax : 'pa_flavors';
+}
+
+/**
+ * ---------------------------------------------------------------------
+ * Global Flavor Stock Check Helpers
+ * ---------------------------------------------------------------------
+ */
+function ms_get_cart_flavor_requirements() {
+	$flavor_needs = array();
+	if ( ! WC()->cart ) {
+		return $flavor_needs;
+	}
+
+	foreach ( WC()->cart->get_cart() as $cart_item ) {
+		if ( isset( $cart_item['custom_selection_data'] ) ) {
+			$product_id = $cart_item['product_id'];
+			$custom_data = $cart_item['custom_selection_data'];
+			$quantities  = get_post_meta( $product_id, '_custom_quantity_data', true );
+			if ( ! is_array( $quantities ) ) {
+				$quantities = array();
+			}
+			$hold_qty = 1;
+			if ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ] ) ) {
+				$hold_qty = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
+			}
+			$flavor_counts = array_count_values( $custom_data['flavors'] ?? array() );
+			foreach ( $flavor_counts as $slug => $count ) {
+				$needed = $count * $hold_qty * $cart_item['quantity'];
+				if ( ! isset( $flavor_needs[ $product_id ] ) ) {
+					$flavor_needs[ $product_id ] = array();
+				}
+				if ( ! isset( $flavor_needs[ $product_id ][ $slug ] ) ) {
+					$flavor_needs[ $product_id ][ $slug ] = 0;
+				}
+				$flavor_needs[ $product_id ][ $slug ] += $needed;
+			}
+		}
+	}
+	return $flavor_needs;
+}
+
+/**
+ * Validate global flavor stock across the cart.
+ *
+ * @param bool $return_error If true, return first error string instead of adding notices.
+ * @return true|string
+ */
+function ms_validate_global_flavor_stock( $return_error = false ) {
+	$flavor_needs = ms_get_cart_flavor_requirements();
+
+	foreach ( $flavor_needs as $product_id => $needs ) {
+		$taxonomy = ms_get_flavor_taxonomy( $product_id );
+
+		// Load flavor data (stock + buy_back_order).
+		$flavor_data = get_post_meta( $product_id, '_custom_flavor_data', true );
+		if ( ! is_array( $flavor_data ) ) {
+			$flavor_data = array();
+		}
+		$flavor_map = array();
+		foreach ( $flavor_data as $f ) {
+			$key                    = $f['flavor'];
+			$flavor_map[ $key ]     = array(
+				'stock'          => intval( $f['stock'] ?? 0 ),
+				'buy_back_order' => $f['buy_back_order'] ?? 'no',
+			);
+		}
+
+		foreach ( $needs as $slug => $need ) {
+			$flavor_info = $flavor_map[ $slug ] ?? array( 'stock' => 0, 'buy_back_order' => 'no' );
+
+			// Skip if Buy Back Order is enabled.
+			if ( 'yes' === $flavor_info['buy_back_order'] ) {
+				continue;
+			}
+
+			$available = intval( $flavor_info['stock'] );
+			if ( $available < $need ) {
+				$term        = get_term_by( 'slug', $slug, $taxonomy );
+				$flavor_name = $term ? $term->name : $slug;
+				$msg         = sprintf( __( 'Flavor "%s" only has %d in stock. Required: %d.', 'woocommerce' ), esc_html( $flavor_name ), intval( $available ), intval( $need ) );
+				if ( $return_error ) {
+					return $msg;
+				}
+				wc_add_notice( $msg, 'error' );
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * ---------------------------------------------------------------------
+ * Register custom product type
+ * ---------------------------------------------------------------------
+ */
+add_filter( 'product_type_selector', function( $types ) {
+	$types['multiple_selection'] = __( 'Multiple Selection', 'woocommerce' );
+	return $types;
+} );
+
+add_action( 'init', function() {
+	if ( ! class_exists( 'WC_Product_Multiple_Selection' ) ) {
+		class WC_Product_Multiple_Selection extends WC_Product_Simple {
+			public function get_type() { return 'multiple_selection'; }
+			public function is_purchasable() { return true; }
+			public function is_in_stock() { return true; }
+		}
+	}
+} );
+
+add_filter( 'woocommerce_product_class', function( $classname, $product_type, $product_id ) {
+	if ( 'multiple_selection' === $product_type ) {
+		return 'WC_Product_Multiple_Selection';
+	}
+	return $classname;
+}, 10, 3 );
+
+/**
+ * ---------------------------------------------------------------------
+ * Admin Product Data: Custom Variations Panel
+ * ---------------------------------------------------------------------
+ */
+add_filter( 'woocommerce_product_data_tabs', function( $tabs ) {
+	$tabs['custom_variations'] = array(
+		'label'    => __( 'Custom Variations', 'woocommerce' ),
+		'target'   => 'custom_variations_data',
+		'class'    => array( 'show_if_multiple_selection' ),
+		'priority' => 21,
+	);
+	return $tabs;
+} );
+
+add_action( 'woocommerce_product_data_panels', function() {
+	global $post;
+	$product_id       = $post->ID;
+	$taxonomies       = wc_get_attribute_taxonomies();
+	$selected         = get_post_meta( $product_id, '_custom_flavor_taxonomy', true );
+	$taxonomy         = $selected ?: 'pa_flavors';
+	$flavors          = $taxonomy ? get_terms(
+		array(
+			'taxonomy'   => $taxonomy,
+			'hide_empty' => false,
+		)
+	) : array();
+	$saved_quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+	if ( ! is_array( $saved_quantities ) ) {
+		$saved_quantities = array();
+	}
+	$saved_flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+	if ( ! is_array( $saved_flavors ) ) {
+		$saved_flavors = array();
+	}
+	$admin_terms_nonce = wp_create_nonce( 'ms_admin_terms_nonce' );
+	?>
+	<div id="custom_variations_data" class="panel woocommerce_options_panel">
+		<div class="options_group">
+			<p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
+				<label for="custom_flavor_taxonomy"><?php esc_html_e( 'Flavor Attribute', 'woocommerce' ); ?></label>
+				<select id="custom_flavor_taxonomy" name="custom_flavor_taxonomy" style="min-width:180px;">
+					<option value=""><?php esc_html_e( 'Select an attribute taxonomy', 'woocommerce' ); ?></option>
+					<?php foreach ( $taxonomies as $tax ) : ?>
+						<option value="pa_<?php echo esc_attr( $tax->attribute_name ); ?>" <?php selected( $selected, 'pa_' . $tax->attribute_name ); ?>>
+							<?php echo esc_html( $tax->attribute_label ); ?>
+						</option>
+					<?php endforeach; ?>
+				</select>
+			</p>
+
+			<script>
+			jQuery(function($){
+				$('#product-type').on('change', function() {
+					$('.custom_flavor_taxonomy_field').toggle($(this).val() === 'multiple_selection');
+				}).trigger('change');
+				$('#custom_flavor_taxonomy').on('change', function() {
+					if ($('#flavor-repeater tbody tr').length > 0) {
+						if (!confirm('Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?')) {
+							this.value = this.defaultValue || '';
+							return false;
+						}
+					}
+					$('#flavor-repeater tbody').empty();
+					$('#custom_flavor_data').val('');
+					$('#bulk-flavor-select').val(null).trigger('change');
+					$('#bulk-flavor-select-stock').val('');
+					this.defaultValue = this.value;
+				});
+			});
+			</script>
+
+			<p><strong><?php esc_html_e( 'Quantity Options', 'woocommerce' ); ?></strong></p>
+			<table id="quantity-repeater" class="widefat">
+				<thead>
+					<tr><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
+				</thead>
+				<tbody>
+					<?php foreach ( $saved_quantities as $quantity ) : ?>
+						<tr>
+							<td><input type="text" class="title" value="<?php echo esc_attr( $quantity['title'] ?? '' ); ?>" /></td>
+							<td><input type="number" class="pieces" value="<?php echo esc_attr( $quantity['pieces'] ?? '' ); ?>" /></td>
+							<td><input type="number" class="hold_qty" value="<?php echo esc_attr( $quantity['hold_qty'] ?? '' ); ?>" /></td>
+							<td><input type="number" step="any" class="price" value="<?php echo esc_attr( $quantity['price'] ?? '' ); ?>" /></td>
+							<td><button type="button" class="button remove_row"><?php esc_html_e( 'Remove', 'woocommerce' ); ?></button></td>
+						</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+			<button type="button" class="button add_quantity_row"><?php esc_html_e( 'Add Quantity', 'woocommerce' ); ?></button>
+
+			<p><strong><?php esc_html_e( 'Flavor Options', 'woocommerce' ); ?></strong></p>
+
+			<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
+
+			<p class="form-field show_if_multiple_selection">
+				<label for="split_flavor_mode">
+					<input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked( get_post_meta( $product_id, '_split_flavor_enabled', true ), 'yes' ); ?> />
+					<?php esc_html_e( 'Enable Split Flavor Mode', 'woocommerce' ); ?>
+				</label>
+			</p>
+
+			<div id="bulk-add-flavors" style="display:none;margin-top:10px;padding:10px;border:1px solid #ccc;">
+				<p><strong><?php esc_html_e( 'Bulk Add Flavors (Search & Select)', 'woocommerce' ); ?></strong></p>
+				<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
+					<select id="bulk-flavor-select" multiple="multiple" style="width:350px;"></select>
+					<div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
+						<input type="number" id="bulk-flavor-select-stock" placeholder="Stock Qty" min="0" style="width:100px;padding:5px;" />
+						<button type="button" class="button" id="process-flavor-select"><?php esc_html_e( 'Add Bulk Flavors', 'woocommerce' ); ?></button>
+					</div>
+				</div>
+			</div>
+
+			<table id="flavor-repeater" class="widefat">
+				<thead>
+					<tr>
+						<th><?php esc_html_e( 'Flavor', 'woocommerce' ); ?></th>
+						<th><?php esc_html_e( 'SKU', 'woocommerce' ); ?></th>
+						<th><?php esc_html_e( 'Stock Qty', 'woocommerce' ); ?></th>
+						<th><input type="checkbox" id="buy_back_order_all" /> <?php esc_html_e( 'Buy Back', 'woocommerce' ); ?></th>
+						<th><?php esc_html_e( 'Action', 'woocommerce' ); ?></th>
+					</tr>
+				</thead>
+				<tbody>
+					<?php foreach ( $saved_flavors as $flavor ) : ?>
+						<tr>
+							<td>
+								<select class="flavor">
+									<?php foreach ( $flavors as $flavor_term ) : ?>
+										<option value="<?php echo esc_attr( $flavor_term->slug ); ?>" <?php selected( $flavor['flavor'] ?? '', $flavor_term->slug ); ?>>
+											<?php echo esc_html( $flavor_term->name ); ?>
+										</option>
+									<?php endforeach; ?>
+								</select>
+							</td>
+							<td><input type="text" class="sku" value="<?php echo esc_attr( $flavor['sku'] ?? '' ); ?>" /></td>
+							<td><input type="number" class="stock" value="<?php echo esc_attr( $flavor['stock'] ?? '' ); ?>" /></td>
+							<td><input type="checkbox" class="buy_back_order" <?php checked( ( $flavor['buy_back_order'] ?? 'no' ) === 'yes' ); ?> /></td>
+							<td><button type="button" class="button remove_row"><?php esc_html_e( 'Remove', 'woocommerce' ); ?></button></td>
+						</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+
+			<button type="button" class="button add_flavor_row"><?php esc_html_e( 'Add Flavor', 'woocommerce' ); ?></button>
+			<input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
+			<input type="hidden" id="custom_flavor_data" name="custom_flavor_data" value="">
+			<input type="hidden" id="current_flavor_taxonomy" value="<?php echo esc_attr( $taxonomy ); ?>" />
+			<input type="hidden" id="ms_admin_terms_nonce" value="<?php echo esc_attr( $admin_terms_nonce ); ?>" />
+		</div>
+	</div>
+
+	<script>
+	jQuery(document).ready(function($){
+		function addQuantityRow(title = '', pieces = '', hold_qty = '', price = '') {
+			const row = `<tr>
+				<td><input type="text" class="title" value="${title}" /></td>
+				<td><input type="number" class="pieces" value="${pieces}" /></td>
+				<td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
+				<td><input type="number" step="any" class="price" value="${price}" /></td>
+				<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+			</tr>`;
+			$('#quantity-repeater tbody').append(row);
+		}
+		function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
+			const flavorOptions = <?php echo wp_json_encode( array_map( function( $flavor_term ) {
+				return array( 'value' => $flavor_term->slug, 'name' => $flavor_term->name );
+			}, $flavors ) ); ?>;
+			let optionsHtml = '';
+			flavorOptions.forEach(option => {
+				optionsHtml += `<option value="${option.value}" ${flavor === option.value ? 'selected' : ''}>${option.name}</option>`;
+			});
+			const row = `<tr>
+				<td><select class="flavor">${optionsHtml}</select></td>
+				<td><input type="text" class="sku" value="${sku}" /></td>
+				<td><input type="number" class="stock" value="${stock}" /></td>
+				<td><input type="checkbox" class="buy_back_order" ${buyBack ? 'checked' : ''} /></td>
+				<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+			</tr>`;
+			$('#flavor-repeater tbody').append(row);
+		}
+
+		$(document).on('click', '.add_quantity_row', function() { addQuantityRow(); });
+		$(document).on('click', '.add_flavor_row', function() { addFlavorRow(); });
+		$(document).on('click', '.remove_row', function() { $(this).closest('tr').remove(); });
+
+		$('form').on('submit', function(){
+			let quantityData = [];
+			$('#quantity-repeater tbody tr').each(function(){
+				quantityData.push({
+					title: $(this).find('.title').val(),
+					pieces: $(this).find('.pieces').val(),
+					hold_qty: $(this).find('.hold_qty').val(),
+					price: $(this).find('.price').val()
+				});
+			});
+			$('#custom_quantity_data').val(JSON.stringify(quantityData));
+
+			let flavorData = [];
+			$('#flavor-repeater tbody tr').each(function(){
+				flavorData.push({
+					flavor: $(this).find('.flavor').val(),
+					sku: $(this).find('.sku').val(),
+					stock: $(this).find('.stock').val(),
+					buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
+				});
+			});
+			$('#custom_flavor_data').val(JSON.stringify(flavorData));
+		});
+
+		// --- Bulk Add (Select2) ---
+		$('#bulk-flavor-select').select2({
+			ajax: {
+				url: ajaxurl,
+				dataType: 'json',
+				delay: 250,
+				data: function (params) {
+					return {
+						action: 'search_pa_flavors_terms',
+						q: params.term,
+						taxonomy: $('#current_flavor_taxonomy').val(),
+						security: $('#ms_admin_terms_nonce').val()
+					};
+				},
+				processResults: function (data) {
+					return { results: data.data };
+				},
+				cache: true
+			},
+			minimumInputLength: 1,
+			placeholder: 'Search flavors...',
+			width: 'resolve'
+		});
+
+		$('#bulk-add-btn').on('click', function() {
+			$('#bulk-add-flavors').toggle();
+			$('#bulk-flavor-select').select2('open');
+		});
+
+		$(document).on('click', '#process-flavor-select', function() {
+			var selected = $('#bulk-flavor-select').select2('data');
+			var stockQty = parseInt($('#bulk-flavor-select-stock').val(), 10) || 0;
+			if (!selected.length) { alert('Please select at least one flavor.'); return; }
+			selected.forEach(function(flavor) {
+				var exists = false;
+				$('#flavor-repeater select.flavor').each(function() {
+					if ($(this).val() === flavor.id) exists = true;
+				});
+				if (!exists) {
+					var newRow = `
+					<tr>
+						<td>
+							<select class="flavor"><option value="${flavor.id}" selected>${flavor.text}</option></select>
+						</td>
+						<td><input type="text" class="sku" value="" /></td>
+						<td><input type="number" class="stock" value="${stockQty}" /></td>
+						<td><input type="checkbox" class="buy_back_order" /></td>
+						<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+					</tr>`;
+					$('#flavor-repeater tbody').append(newRow);
+				}
+			});
+			$('#bulk-flavor-select').val(null).trigger('change');
+			$('#bulk-flavor-select-stock').val('');
+		});
+
+		// Master toggle for Buy Back Order
+		$('#buy_back_order_all').on('change', function() {
+			const isChecked = $(this).is(':checked');
+			$('#flavor-repeater .buy_back_order').prop('checked', isChecked);
+		});
+	});
+	</script>
+	<?php
+} );
+
+/**
+ * Save panel data (taxonomy and custom data)
+ */
+add_action( 'woocommerce_process_product_meta', function( $post_id ) {
+	if ( isset( $_POST['custom_flavor_taxonomy'] ) ) {
+		update_post_meta( $post_id, '_custom_flavor_taxonomy', sanitize_text_field( wp_unslash( $_POST['custom_flavor_taxonomy'] ) ) );
+	}
+
+	if ( isset( $_POST['custom_quantity_data'] ) ) {
+		$data = json_decode( stripslashes( $_POST['custom_quantity_data'] ), true );
+		if ( ! is_array( $data ) ) {
+			$data = array();
+		}
+		update_post_meta( $post_id, '_custom_quantity_data', wc_clean( $data ) );
+	}
+
+	if ( isset( $_POST['custom_flavor_data'] ) ) {
+		$raw_flavor_data = json_decode( stripslashes( $_POST['custom_flavor_data'] ), true );
+		if ( ! is_array( $raw_flavor_data ) ) {
+			$raw_flavor_data = array();
+		}
+
+		$flavorData = array();
+		foreach ( $raw_flavor_data as $flavor ) {
+			$flavorData[] = array(
+				'flavor'         => sanitize_text_field( $flavor['flavor'] ),
+				'sku'            => sanitize_text_field( $flavor['sku'] ),
+				'stock'          => intval( $flavor['stock'] ),
+				'buy_back_order' => ( isset( $flavor['buy_back_order'] ) && 'yes' === $flavor['buy_back_order'] ) ? 'yes' : 'no',
+			);
+		}
+
+		update_post_meta( $post_id, '_custom_flavor_data', $flavorData );
+
+		// Sync taxonomy terms.
+		$flavor_slugs = array_filter(
+			array_unique(
+				array_map(
+					function( $f ) {
+						return sanitize_title( $f['flavor'] ?? '' );
+					},
+					$flavorData
+				)
+			)
+		);
+		$taxonomy = ms_get_flavor_taxonomy( $post_id );
+		if ( ! empty( $flavor_slugs ) && $taxonomy ) {
+			wp_set_object_terms( $post_id, $flavor_slugs, $taxonomy, false );
+		}
+	}
+
+	if ( isset( $_POST['split_flavor_mode'] ) ) {
+		update_post_meta( $post_id, '_split_flavor_enabled', 'yes' );
+	} else {
+		delete_post_meta( $post_id, '_split_flavor_enabled' );
+	}
+} );
+
+/**
+ * Search flavors AJAX (for Select2) - ADMIN only, secure with nonce & caps
+ */
+add_action( 'wp_ajax_search_pa_flavors_terms', function() {
+	if ( ! current_user_can( 'manage_woocommerce' ) ) {
+		wp_send_json_error( 'forbidden', 403 );
+	}
+	check_ajax_referer( 'ms_admin_terms_nonce', 'security' );
+
+	$q        = isset( $_GET['q'] ) ? sanitize_text_field( wp_unslash( $_GET['q'] ) ) : '';
+	$taxonomy = isset( $_GET['taxonomy'] ) ? sanitize_text_field( wp_unslash( $_GET['taxonomy'] ) ) : 'pa_flavors';
+
+	$terms = get_terms(
+		array(
+			'taxonomy'   => $taxonomy,
+			'hide_empty' => false,
+			'name__like' => $q,
+			'number'     => 20,
+		)
+	);
+
+	$results = array();
+	foreach ( $terms as $term ) {
+		$results[] = array( 'id' => $term->slug, 'text' => $term->name );
+	}
+	wp_send_json_success( $results );
+} );
+
+/**
+ * ---------------------------------------------------------------------
+ * Front-end: Replace Add to Cart Button / Form rendering
+ * ---------------------------------------------------------------------
+ */
+add_filter( 'woocommerce_is_purchasable', function( $is_purchasable, $product ) {
+	if ( $product instanceof WC_Product && 'multiple_selection' === $product->get_type() ) {
+		return true;
+	}
+	return $is_purchasable;
+}, 10, 2 );
+
+add_filter( 'woocommerce_is_in_stock', function( $is_in_stock, $product ) {
+	if ( $product instanceof WC_Product && 'multiple_selection' === $product->get_type() ) {
+		return true;
+	}
+	return $is_in_stock;
+}, 10, 2 );
+
+/**
+ * Render custom selection UI on single product
+ */
+add_action( 'woocommerce_single_product_summary', function() {
+	global $product;
+	if ( ! ( $product instanceof WC_Product ) || 'multiple_selection' !== $product->get_type() ) {
+		return;
+	}
+	remove_action( 'woocommerce_single_product_summary', 'woocommerce_template_single_add_to_cart', 30 );
+
+	$product_id = $product->get_id();
+	$taxonomy   = ms_get_flavor_taxonomy( $product_id );
+
+	$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+	if ( ! is_array( $quantities ) ) {
+		$quantities = array();
+	}
+	$flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+	if ( ! is_array( $flavors ) ) {
+		$flavors = array();
+	}
+	if ( empty( $quantities ) || empty( $flavors ) ) {
+		echo '<p>' . esc_html__( 'This product is not properly configured.', 'woocommerce' ) . '</p>';
+		return;
+	}
+
+	// Determine split mode once (bugfix: it was inside loop in original).
+	$split_enabled = ( 'yes' === get_post_meta( $product_id, '_split_flavor_enabled', true ) );
+
+	$flavor_terms = array();
+	foreach ( $flavors as $flavor ) {
+		$term = get_term_by( 'slug', $flavor['flavor'] ?? '', $taxonomy );
+		if ( $term ) {
+			if ( $split_enabled ) {
+				$parts  = explode( '-', $term->name );
+				$suffix = array_pop( $parts ); // e.g., 6mg
+				$prefix = implode( '-', $parts );
+
+				$flavor_terms[] = array(
+					'flavor'         => $flavor['flavor'],
+					'prefix'         => $prefix,
+					'suffix'         => $suffix,
+					'stock'          => $flavor['stock'],
+					'buy_back_order' => $flavor['buy_back_order'] ?? 'no',
+				);
+			} else {
+				$flavor_terms[] = array(
+					'flavor'         => $flavor['flavor'],
+					'name'           => $term->name,
+					'stock'          => $flavor['stock'],
+					'buy_back_order' => $flavor['buy_back_order'] ?? 'no',
+				);
+			}
+		}
+	}
+
+	$notify_nonce = wp_create_nonce( 'ms_notify_nonce' );
+	?>
+	<form class="cart" action="<?php echo esc_url( apply_filters( 'woocommerce_add_to_cart_form_action', $product->get_permalink() ) ); ?>" method="post" enctype='multipart/form-data'>
+		<div class="quantity-tabs" style="margin-bottom:20px;">
+			<p><?php esc_html_e( 'Select Quantity option', 'woocommerce' ); ?></p>
+			<?php foreach ( $quantities as $key => $qty ) : ?>
+				<button type="button" class="qty-tab" data-key="<?php echo esc_attr( $key ); ?>" data-pieces="<?php echo esc_attr( $qty['pieces'] ?? '' ); ?>" data-price="<?php echo esc_attr( $qty['price'] ?? '' ); ?>" style="margin-right:10px;padding:8px 16px;background:#f1f1f1;border:1px solid #ccc;cursor:pointer;"><?php echo esc_html( $qty['title'] ?? '' ); ?></button>
+			<?php endforeach; ?>
+		</div>
+
+		<div id="flavor-dropdowns" style="margin-bottom:20px;">
+			<p><?php esc_html_e( 'Please select a quantity option above.', 'woocommerce' ); ?></p>
+		</div>
+
+		<div id="price-display" style="margin-bottom:20px;">
+			<strong><?php esc_html_e( 'Price:', 'woocommerce' ); ?> <?php echo wp_kses_post( get_woocommerce_currency_symbol() ); ?><span id="price-value">0.00</span></strong>
+		</div>
+
+		<div class="quantity" style="margin-bottom:20px;">
+			<label for="quantity"><?php esc_html_e( 'Quantity', 'woocommerce' ); ?></label>
+			<input type="number" id="quantity" class="input-text qty text" step="1" min="1" name="quantity" value="1" title="Qty" size="4" />
+		</div>
+
+		<input type="hidden" name="custom_selection_data" id="custom_selection_data" />
+		<input type="hidden" name="add-to-cart" value="<?php echo esc_attr( $product->get_id() ); ?>" />
+		<?php // pass notify nonce for ajax form: ?>
+		<input type="hidden" id="ms_notify_nonce" value="<?php echo esc_attr( $notify_nonce ); ?>" />
+		<button type="submit" name="add-to-cart" value="<?php echo esc_attr( $product->get_id() ); ?>" class="single_add_to_cart_button button alt"><?php echo esc_html( $product->single_add_to_cart_text() ); ?></button>
+	</form>
+
+	<script>
+	jQuery(document).ready(function($) {
+		const quantities = <?php echo wp_json_encode( $quantities ); ?>;
+		const flavors = <?php echo wp_json_encode( $flavor_terms ); ?>;
+		const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
+		let selectedQuantityKey = null;
+
+		function populateFlavors(pieces) {
+			$('#flavor-dropdowns').empty();
+
+			if (splitEnabled) {
+				const suffixes = [...new Set(flavors.map(f => String(f.suffix || '').toLowerCase()))];
+
+				const suffixSelect = $('<select id="suffix-select" style="width:100%;padding:5px;"></select>');
+				suffixSelect.append('<option value=""><?php echo esc_js( 'Select Nic Strength' ); ?></option>');
+				suffixes.forEach(suf => {
+					suffixSelect.append(`<option value="${suf}">${suf}</option>`);
+				});
+
+				$('#flavor-dropdowns').append('<p><strong><?php echo esc_js( 'Select Nic Strength:' ); ?></strong></p>');
+				$('#flavor-dropdowns').append(suffixSelect);
+				$('#flavor-dropdowns').append('<div id="prefix-dropdowns"></div>');
+
+				suffixSelect.on('change', function() {
+					const selectedSuffix = String($(this).val() || '').toLowerCase();
+					$('#prefix-dropdowns').empty();
+					if (!selectedSuffix) return;
+
+					const matchingFlavors = flavors.filter(f => String(f.suffix || '').toLowerCase() === selectedSuffix);
+
+					for (let i = 0; i < pieces; i++) {
+						const selectId = `flavor-select-${i}`;
+						let options = '<option value=""><?php echo esc_js( 'Select Flavor' ); ?></option>';
+						matchingFlavors.forEach(f => {
+							if (parseInt(f.stock,10) <= 0 && String(f.buy_back_order) !== 'yes') {
+								options += `<option value="${f.flavor}" style="color:#6e6e6e;">${f.prefix} (Out of stock)</option>`;
+							} else {
+								options += `<option value="${f.flavor}">${f.prefix}</option>`;
+							}
+						});
+
+						$('#prefix-dropdowns').append(`
+							<div style="margin:10px 0;">
+								<label>Flavor ${i + 1}:</label>
+								<select id="${selectId}" name="flavor-select[]" style="width:100%;padding:5px;" required>${options}</select>
+							</div>
+						`);
+					}
+				});
+			} else {
+				$('#flavor-dropdowns').append('<p><strong><?php echo esc_js( 'Select Flavor:' ); ?></strong></p>');
+				for (let i = 0; i < pieces; i++) {
+					const selectId = `flavor-select-${i}`;
+					let options = '<option value=""><?php echo esc_js( 'Select a flavor' ); ?></option>';
+					flavors.forEach(f => {
+						if (parseInt(f.stock,10) <= 0 && String(f.buy_back_order) !== 'yes') {
+							options += `<option value="${f.flavor}" style="color:#6e6e6e;">${f.name} (Out of stock)</option>`;
+						} else {
+							options += `<option value="${f.flavor}">${f.name}</option>`;
+						}
+					});
+					$('#flavor-dropdowns').append(`
+						<div style="margin-bottom:10px;">
+							<label>Flavor ${i + 1}:</label>
+							<select id="${selectId}" name="flavor-select[]" style="width:100%;padding:5px;" required>${options}</select>
+						</div>
+					`);
+				}
+			}
+		}
+
+		function updateActiveTab(activeTab) {
+			$('.qty-tab').removeClass('active-tab').css({'background':'#f1f1f1','color':'#333'});
+			activeTab.addClass('active-tab').css({'background':'#0073aa','color':'#fff'});
+		}
+
+		$('.qty-tab').on('click', function(e){
+			e.preventDefault();
+			updateActiveTab($(this));
+			const key = $(this).data('key');
+			const pieces = parseInt($(this).data('pieces'));
+			const price = parseFloat($(this).data('price'));
+			selectedQuantityKey = key;
+			populateFlavors(pieces);
+			$('#price-value').text(price.toFixed(2));
+			$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
+		});
+
+		$(document).on('change', '[id^="flavor-select-"]', function() {
+			if (selectedQuantityKey === null) return;
+			const selected = [];
+			$('[id^="flavor-select-"]').each(function(){
+				const val = $(this).val();
+				if (val) selected.push(val);
+			});
+			$('#custom_selection_data').val(JSON.stringify({ key: selectedQuantityKey, flavors: selected }));
+		});
+
+		$('form.cart').on('submit', function(event) {
+			if (selectedQuantityKey === null) {
+				alert('<?php echo esc_js( 'Please select a quantity option.' ); ?>');
+				event.preventDefault();
+				return false;
+			}
+			const quantity = parseInt($('#quantity').val());
+			const requiredSelections = parseInt(quantities[selectedQuantityKey].pieces);
+			const holdQty = parseInt(quantities[selectedQuantityKey].hold_qty);
+			const selectedFlavors = [];
+			$('[id^="flavor-select-"]').each(function() {
+				const v = $(this).val();
+				if (v) selectedFlavors.push(v);
+			});
+			if (selectedFlavors.length < requiredSelections) {
+				alert(`<?php echo esc_js( 'Please select a flavor for all' ); ?> ${requiredSelections} <?php echo esc_js( 'pieces.' ); ?>`);
+				event.preventDefault();
+				return false;
+			}
+			// Local line stock validation (respects buy_back_order)
+			const flavorCountMap = {};
+			selectedFlavors.forEach(f => flavorCountMap[f] = (flavorCountMap[f] || 0) + 1);
+			let valid = true;
+			const errors = [];
+			for (const [slug, count] of Object.entries(flavorCountMap)) {
+				const info = flavors.find(f => f.flavor === slug);
+				const required = count * holdQty * quantity;
+				if (!info) continue;
+				if (String(info.buy_back_order) !== 'yes' && parseInt(info.stock,10) < required) {
+					errors.push(`${(info.name || info.prefix || slug)}: Need ${required}, only ${info.stock} available`);
+					valid = false;
+				}
+			}
+			if (!valid) {
+				alert('Stock limit exceeded:\n' + errors.join('\n'));
+				event.preventDefault();
+				return false;
+			}
+			$('#custom_selection_data').val(JSON.stringify({ key: selectedQuantityKey, flavors: selectedFlavors }));
+			return true;
+		});
+
+		$('.qty-tab:first').trigger('click');
+	});
+	</script>
+
+	<style>
+	.qty-tab.active-tab { background:#f50133 !important; color:#fff !important; }
+	.qty-tab:hover { background:#f50133 !important; color:#fff !important; }
+	</style>
+	<?php
+}, 25 );
+
+/**
+ * ---------------------------------------------------------------------
+ * Save Cart/Order Meta, Validate, Stock, Price, Display, etc.
+ * ---------------------------------------------------------------------
+ */
+add_filter( 'woocommerce_add_cart_item_data', function( $cart_item_data, $product_id, $variation_id ) {
+	if ( isset( $_POST['custom_selection_data'] ) && ! empty( $_POST['custom_selection_data'] ) ) {
+		$custom_data = json_decode( stripslashes( $_POST['custom_selection_data'] ), true );
+		if ( $custom_data && isset( $custom_data['key'] ) && isset( $custom_data['flavors'] ) ) {
+			$cart_item_data['custom_selection_data'] = $custom_data;
+			$cart_item_data['unique_key']           = md5( wp_json_encode( $custom_data ) );
+		}
+	}
+	return $cart_item_data;
+}, 10, 3 );
+
+/**
+ * Primary add_to_cart validation (kept intact, enhanced)
+ */
+add_filter( 'woocommerce_add_to_cart_validation', function( $passed, $product_id, $quantity ) {
+	$product = wc_get_product( $product_id );
+	if ( $product && 'multiple_selection' === $product->get_type() ) {
+		if ( ! isset( $_POST['custom_selection_data'] ) || empty( $_POST['custom_selection_data'] ) ) {
+			wc_add_notice( __( 'Please select quantity and flavors before adding to cart.', 'woocommerce' ), 'error' );
+			return false;
+		}
+
+		$custom_data = json_decode( stripslashes( $_POST['custom_selection_data'] ), true );
+		if ( ! $custom_data || ! isset( $custom_data['key'] ) || ! isset( $custom_data['flavors'] ) ) {
+			wc_add_notice( __( 'Invalid selection data. Please try again.', 'woocommerce' ), 'error' );
+			return false;
+		}
+
+		$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+		if ( ! is_array( $quantities ) ) {
+			$quantities = array();
+		}
+		if ( ! isset( $quantities[ $custom_data['key'] ] ) ) {
+			wc_add_notice( __( 'Invalid quantity selection.', 'woocommerce' ), 'error' );
+			return false;
+		}
+
+		$required_pieces = intval( $quantities[ $custom_data['key'] ]['pieces'] );
+		if ( count( $custom_data['flavors'] ) !== $required_pieces ) {
+			wc_add_notice( sprintf( __( 'Please select exactly %d flavors.', 'woocommerce' ), $required_pieces ), 'error' );
+			return false;
+		}
+
+		$available_flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+		if ( ! is_array( $available_flavors ) ) {
+			$available_flavors = array();
+		}
+		$flavor_data_map = array();
+		foreach ( $available_flavors as $flavor ) {
+			if ( isset( $flavor['flavor'] ) ) {
+				$flavor_data_map[ $flavor['flavor'] ] = array(
+					'stock'          => intval( $flavor['stock'] ?? 0 ),
+					'buy_back_order' => $flavor['buy_back_order'] ?? 'no',
+				);
+			}
+		}
+
+		$flavor_counts = array_count_values( $custom_data['flavors'] );
+		$hold_qty      = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
+
+		// Simulate cart after addition
+		$cart_flavor_requirements = array();
+		$cart = WC()->cart;
+		if ( $cart ) {
+			foreach ( $cart->get_cart() as $cart_item ) {
+				if ( isset( $cart_item['custom_selection_data'] ) ) {
+					$cart_quantities = get_post_meta( $cart_item['product_id'], '_custom_quantity_data', true );
+					if ( ! is_array( $cart_quantities ) ) {
+						$cart_quantities = array();
+					}
+					$cart_hold_qty = 1;
+					if ( isset( $cart_quantities[ $cart_item['custom_selection_data']['key'] ] ) ) {
+						$cart_hold_qty = intval( $cart_quantities[ $cart_item['custom_selection_data']['key'] ]['hold_qty'] );
+					}
+					$cart_flavor_counts = array_count_values( $cart_item['custom_selection_data']['flavors'] ?? array() );
+					foreach ( $cart_flavor_counts as $slug => $count ) {
+						$need = $count * $cart_hold_qty * $cart_item['quantity'];
+						if ( ! isset( $cart_flavor_requirements[ $slug ] ) ) {
+							$cart_flavor_requirements[ $slug ] = 0;
+						}
+						$cart_flavor_requirements[ $slug ] += $need;
+					}
+				}
+			}
+		}
+
+		foreach ( $flavor_counts as $slug => $count ) {
+			$flavor_info = $flavor_data_map[ $slug ] ?? array( 'stock' => 0, 'buy_back_order' => 'no' );
+
+			// Skip check if buy back order enabled.
+			if ( 'yes' === ( $flavor_info['buy_back_order'] ?? 'no' ) ) {
+				continue;
+			}
+
+			$this_line_need = $count * $hold_qty * $quantity;
+			$total_need     = ( $cart_flavor_requirements[ $slug ] ?? 0 ) + $this_line_need;
+			$available      = intval( $flavor_info['stock'] ?? 0 );
+
+			if ( $available < $total_need ) {
+				$taxonomy    = ms_get_flavor_taxonomy( $product_id );
+				$term        = get_term_by( 'slug', $slug, $taxonomy );
+				$flavor_name = $term ? $term->name : $slug;
+				wc_add_notice(
+					sprintf(
+						__( 'The flavor "%s" does not have enough stock. Required: %d, Available: %d', 'woocommerce' ),
+						esc_html( $flavor_name ),
+						intval( $total_need ),
+						intval( $available )
+					),
+					'error'
+				);
+				return false;
+			}
+		}
+	}
+	return $passed;
+}, 10, 3 );
+
+/**
+ * Legacy/secondary validation hook from original code kept but disabled by default.
+ * To re-enable, define('MS_ENABLE_LEGACY_VALIDATION', true) in wp-config.php.
+ * (We keep the code to honor "don't delete any step code".)
+ */
+if ( defined( 'MS_ENABLE_LEGACY_VALIDATION' ) && MS_ENABLE_LEGACY_VALIDATION ) {
+	add_filter( 'woocommerce_add_to_cart_validation', function( $passed, $product_id, $quantity, $variation_id = null, $variations = null ) {
+		$product = wc_get_product( $product_id );
+		if ( ! $product || 'multiple_selection' !== $product->get_type() ) {
+			return $passed;
+		}
+		$selection_data = isset( $_POST['custom_selection_data'] ) ? json_decode( stripslashes( $_POST['custom_selection_data'] ), true ) : array();
+		if ( ! is_array( $selection_data ) ) {
+			return false;
+		}
+		$flavors   = isset( $selection_data['flavors'] ) ? $selection_data['flavors'] : array();
+		$flavor_counts = array(); // keep defined (legacy shape)
+		$hold_qty = 0;
+		foreach ( $flavors as $slug ) {
+			if ( ! isset( $flavor_counts[ $slug ] ) ) {
+				$flavor_counts[ $slug ] = 0;
+			}
+			if ( $flavor_counts[ $slug ] < $hold_qty ) {
+				wc_add_notice( __( 'Selected flavor has insufficient stock.', 'woocommerce' ), 'error' );
+				return false;
+			}
+		}
+		return true;
+	}, 10, 5 );
+}
+
+/**
+ * Ensure global stock checks happen on cart updates & checkout
+ */
+add_action( 'woocommerce_after_cart_item_quantity_update', function( $cart_item_key, $quantity, $old_quantity, $cart ) {
+	ms_validate_global_flavor_stock();
+}, 10, 4 );
+
+add_action( 'woocommerce_checkout_process', function() {
+	ms_validate_global_flavor_stock();
+} );
+
+/**
+ * Price from selected quantity tier
+ */
+add_action( 'woocommerce_before_calculate_totals', function( $cart ) {
+	if ( is_admin() && ! defined( 'DOING_AJAX' ) ) {
+		return;
+	}
+	foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
+		if ( isset( $cart_item['data'] ) && 'multiple_selection' === $cart_item['data']->get_type() ) {
+			if ( isset( $cart_item['custom_selection_data'] ) ) {
+				$product_id = $cart_item['product_id'];
+				$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+				if ( ! is_array( $quantities ) ) {
+					$quantities = array();
+				}
+				$key = $cart_item['custom_selection_data']['key'] ?? null;
+				if ( isset( $quantities[ $key ] ) ) {
+					$price = floatval( $quantities[ $key ]['price'] );
+					$cart_item['data']->set_price( $price );
+				}
+			}
+		}
+	}
+} );
+
+/**
+ * Flavor name splitting utility
+ */
+function ms_split_flavor_name( $product_id, $slug ) {
+	$split_enabled = ( 'yes' === get_post_meta( $product_id, '_split_flavor_enabled', true ) );
+	$taxonomy      = ms_get_flavor_taxonomy( $product_id );
+	$term          = get_term_by( 'slug', $slug, $taxonomy );
+
+	if ( ! $term ) {
+		return array( 'prefix' => $slug, 'suffix' => '', 'full' => $slug );
+	}
+
+	$name = $term->name;
+	if ( ! $split_enabled ) {
+		return array( 'prefix' => $name, 'suffix' => '', 'full' => $name );
+	}
+
+	$parts  = explode( '-', $name );
+	$suffix = strtolower( array_pop( $parts ) );
+	$prefix = implode( '-', $parts );
+
+	return array(
+		'prefix' => $prefix,
+		'suffix' => $suffix,
+		'full'   => $prefix . ' ' . $suffix,
+	);
+}
+
+/**
+ * Cart line item name decorations (quantity, nic strength, flavors)
+ */
+add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_item_key ) {
+	if ( ! isset( $cart_item['custom_selection_data'] ) ) {
+		return $name;
+	}
+
+	$custom_data = $cart_item['custom_selection_data'];
+	$quantities  = get_post_meta( $cart_item['product_id'], '_custom_quantity_data', true );
+	$quantity_title = ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ] ) ) ? esc_html( $quantities[ $custom_data['key'] ]['title'] ) : '';
+
+	$first_flavor_parts = ms_split_flavor_name( $cart_item['product_id'], $custom_data['flavors'][0] );
+	$strength = ! empty( $first_flavor_parts['suffix'] ) ? esc_html( $first_flavor_parts['suffix'] ) : '';
+
+	$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
+	$flavors_html = '';
+	foreach ( $custom_data['flavors'] as $i => $slug ) {
+		$parts = ms_split_flavor_name( $cart_item['product_id'], $slug );
+		$label = $labels[ $i ] ?? ( $i + 1 );
+		$flavors_html .= '<div><strong>' . esc_html( $label . ' Flavor' ) . ':</strong> ' . esc_html( $parts['prefix'] ) . '</div>';
+	}
+
+	$output  = '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
+	if ( $quantity_title ) {
+		$output .= '<div><strong>' . esc_html__( 'Quantity:', 'woocommerce' ) . '</strong> ' . $quantity_title . '</div>';
+	}
+	if ( $strength ) {
+		$output .= '<div><strong>' . esc_html__( 'Nic Strength:', 'woocommerce' ) . '</strong> ' . $strength . '</div>';
+	}
+	$output .= $flavors_html . '</div>';
+
+	return $name . $output;
+}, 10, 3 );
+
+/**
+ * Persist custom data to order items (meta)
+ */
+add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+	if ( isset( $values['custom_selection_data'] ) ) {
+		$item->add_meta_data( '_custom_selection_data', $values['custom_selection_data'], true );
+	}
+}, 10, 4 );
+
+/**
+ * Show selection data in order details (frontend/backoffice)
+ */
+add_action( 'woocommerce_order_item_meta_start', function( $item_id, $item ) {
+	$custom_data = $item->get_meta( '_custom_selection_data' );
+	if ( $custom_data ) {
+		echo '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
+
+		if ( isset( $custom_data['key'] ) ) {
+			$quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
+			if ( ! is_array( $quantities ) ) {
+				$quantities = array();
+			}
+			if ( isset( $quantities[ $custom_data['key'] ] ) ) {
+				$quantity = $quantities[ $custom_data['key'] ];
+				echo '<div><strong>' . esc_html__( 'Quantity', 'woocommerce' ) . ':</strong> ' . esc_html( $quantity['title'] ) . '</div>';
+			}
+		}
+
+		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
+			$first_flavor_parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
+			if ( $first_flavor_parts['suffix'] ) {
+				echo '<div><strong>' . esc_html__( 'Nic Strength', 'woocommerce' ) . ':</strong> ' . esc_html( $first_flavor_parts['suffix'] ) . '</div>';
+			}
+
+			$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
+			foreach ( $custom_data['flavors'] as $i => $flavor_slug ) {
+				$parts = ms_split_flavor_name( $item->get_product_id(), $flavor_slug );
+				$label = $labels[ $i ] ?? ( $i + 1 ) . 'th';
+				echo '<div><strong>' . esc_html( $label . ' Flavor:' ) . '</strong> ' . esc_html( $parts['prefix'] ) . '</div>';
+			}
+		}
+
+		echo '</div>';
+	}
+}, 10, 2 );
+
+/**
+ * Reduce flavor stock on order creation (respects buy_back_order)
+ */
+add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+	if ( isset( $values['custom_selection_data'] ) ) {
+		$custom_data    = $values['custom_selection_data'];
+		$product_id     = $values['product_id'];
+		$order_quantity = $values['quantity'];
+
+		$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+		if ( ! is_array( $quantities ) ) {
+			$quantities = array();
+		}
+
+		$hold_qty = 1;
+		if ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ] ) ) {
+			$hold_qty = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
+		}
+
+		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
+			$flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+			if ( ! is_array( $flavors ) ) {
+				$flavors = array();
+			}
+
+			$flavor_counts = array_count_values( $custom_data['flavors'] );
+			foreach ( $flavors as $key => $flavor ) {
+				if ( isset( $flavor['flavor'] ) && isset( $flavor_counts[ $flavor['flavor'] ] ) ) {
+					$total_hold_qty = $flavor_counts[ $flavor['flavor'] ] * $hold_qty;
+					if ( 'yes' === ( $flavor['buy_back_order'] ?? 'no' ) ) {
+						$flavors[ $key ]['stock'] = intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity );
+					} else {
+						$flavors[ $key ]['stock'] = max( 0, intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity ) );
+					}
+				}
+			}
+
+			update_post_meta( $product_id, '_custom_flavor_data', $flavors );
+		}
+	}
+}, 20, 4 );
+
+/**
+ * Show flavors with SKU under order items (kept from original)
+ */
+add_action( 'woocommerce_after_order_itemmeta', function( $item_id, $item ) {
+	$custom_data = $item->get_meta( '_custom_selection_data' );
+	if ( $custom_data ) {
+		echo '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
+
+		if ( isset( $custom_data['key'] ) ) {
+			$quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
+			if ( ! is_array( $quantities ) ) {
+				$quantities = array();
+			}
+			if ( isset( $quantities[ $custom_data['key'] ] ) ) {
+				$quantity = $quantities[ $custom_data['key'] ];
+				echo '<div><strong>' . esc_html__( 'Quantity', 'woocommerce' ) . ':</strong> ' . esc_html( $quantity['title'] ) . '</div>';
+			}
+		}
+
+		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
+			$taxonomy    = ms_get_flavor_taxonomy( $item->get_product_id() );
+			$flavor_meta = get_post_meta( $item->get_product_id(), '_custom_flavor_data', true );
+			if ( ! is_array( $flavor_meta ) ) {
+				$flavor_meta = array();
+			}
+
+			$sku_map = array();
+			foreach ( $flavor_meta as $f ) {
+				if ( ! empty( $f['flavor'] ) ) {
+					$sku_map[ $f['flavor'] ] = $f['sku'] ?? '';
+				}
+			}
+
+			$first_flavor_parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
+			if ( $first_flavor_parts['suffix'] ) {
+				echo '<div><strong>' . esc_html__( 'Nic Strength:', 'woocommerce' ) . '</strong> ' . esc_html( $first_flavor_parts['suffix'] ) . '</div>';
+			}
+
+			$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
+			foreach ( $custom_data['flavors'] as $i => $flavor_slug ) {
+				$term  = get_term_by( 'slug', $flavor_slug, $taxonomy );
+				if ( $term ) {
+					$parts = ms_split_flavor_name( $item->get_product_id(), $flavor_slug );
+					$label = $labels[ $i ] ?? ( $i + 1 ) . 'th';
+					$sku   = $sku_map[ $flavor_slug ] ?? '';
+					echo '<div><strong>' . esc_html( $label . ' Flavor:' ) . '</strong> ' . esc_html( $parts['prefix'] );
+					if ( $sku ) {
+						echo ' <small>[<strong>SKU:</strong> ' . esc_html( $sku ) . ']</small>';
+					}
+					echo '</div>';
+				}
+			}
+		}
+
+		echo '</div>';
+	}
+}, 10, 2 );
+
+/**
+ * Price HTML on loops/single (min price display kept)
+ */
+add_filter( 'woocommerce_get_price_html', function( $price, $product ) {
+	if ( 'multiple_selection' === $product->get_type() ) {
+		$quantities = get_post_meta( $product->get_id(), '_custom_quantity_data', true );
+		if ( is_array( $quantities ) && ! empty( $quantities ) ) {
+			$prices = array_map(
+				function( $q ) {
+					return isset( $q['price'] ) ? floatval( $q['price'] ) : 0;
+				},
+				$quantities
+			);
+			$min = min( $prices );
+			$max = max( $prices );
+			if ( $min !== $max ) {
+				$price = sprintf( __( '%s', 'woocommerce' ), wc_price( $min ) );
+			} else {
+				$price = wc_price( $min );
+			}
+		} else {
+			$price = wc_price( $product->get_regular_price() );
+		}
+	}
+	return $price;
+}, 10, 2 );
+
+/**
+ * Change loop button text & behavior
+ */
+add_filter( 'woocommerce_product_add_to_cart_text', function( $text, $product ) {
+	if ( 'multiple_selection' === $product->get_type() ) {
+		if ( is_shop() || is_product_category() || is_product_tag() ) {
+			return __( 'Select Options', 'woocommerce' );
+		}
+	}
+	return $text;
+}, 10, 2 );
+
+add_filter( 'woocommerce_loop_add_to_cart_link', function( $button, $product ) {
+	if ( 'multiple_selection' === $product->get_type() ) {
+		if ( is_shop() || is_product_category() || is_product_tag() ) {
+			$url   = get_permalink( $product->get_id() );
+			$label = __( 'Select Options', 'woocommerce' );
+			return '<a href="' . esc_url( $url ) . '" class="button select-options">' . esc_html( $label ) . '</a>';
+		}
+	}
+	return $button;
+}, 10, 2 );
+
+/**
+ * ---------------------------------------------------------------------
+ * Restock flavors on cancelled/refunded/failed
+ * ---------------------------------------------------------------------
+ */
+add_action( 'woocommerce_order_status_cancelled', 'ms_restock_flavors_on_status', 10, 2 );
+add_action( 'woocommerce_order_status_refunded',  'ms_restock_flavors_on_status', 10, 2 );
+add_action( 'woocommerce_order_status_failed',    'ms_restock_flavors_on_status', 10, 2 );
+
+function ms_restock_flavors_on_status( $order_id, $order = null ) {
+	if ( ! $order ) {
+		$order = wc_get_order( $order_id );
+	}
+	if ( ! $order ) {
+		return;
+	}
+
+	// Prevent double restock
+	if ( 'yes' === $order->get_meta( '_ms_flavors_restocked' ) ) {
+		return;
+	}
+
+	foreach ( $order->get_items() as $item ) {
+		$custom_data = $item->get_meta( '_custom_selection_data' );
+		if ( ! $custom_data || ! isset( $custom_data['key'], $custom_data['flavors'] ) ) {
+			continue;
+		}
+
+		$product_id = $item->get_product_id();
+		$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+		if ( ! is_array( $quantities ) ) {
+			$quantities = array();
+		}
+		$hold_qty = 1;
+		if ( isset( $quantities[ $custom_data['key'] ] ) ) {
+			$hold_qty = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
+		}
+
+		$flavor_counts = array_count_values( $custom_data['flavors'] );
+		$order_qty     = $item->get_quantity();
+
+		$flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+		if ( ! is_array( $flavors ) ) {
+			$flavors = array();
+		}
+
+		foreach ( $flavors as $k => $flavor ) {
+			$slug = $flavor['flavor'] ?? '';
+			if ( isset( $flavor_counts[ $slug ] ) ) {
+				$restock_amount       = $flavor_counts[ $slug ] * $hold_qty * $order_qty;
+				$flavors[ $k ]['stock'] = intval( $flavor['stock'] ) + $restock_amount;
+			}
+		}
+		update_post_meta( $product_id, '_custom_flavor_data', $flavors );
+	}
+
+	$order->update_meta_data( '_ms_flavors_restocked', 'yes' );
+	$order->save();
+}
+
+/**
+ * ---------------------------------------------------------------------
+ * Notify Me Modal & Handlers
+ * ---------------------------------------------------------------------
+ */
+add_action( 'wp_footer', function () {
+	if ( is_product() ) :
+		?>
+		<div id="notifyModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
+			<div class="notify-modal-content" style="background:#fff;">
+				<button class="notify-close" type="button" onclick="jQuery('#notifyModal').hide()" style="margin-left:10px;">X</button>
+				<h3 style="margin-top:0;"><?php echo esc_html__( 'Notify Me When Instock', 'woocommerce' ); ?></h3>
+				<p id="notifyProductInfo"></p>
+				<form id="notifyForm">
+					<input type="text" name="name" placeholder="<?php echo esc_attr__( 'Your Name', 'woocommerce' ); ?>" required style="width:100%;margin-bottom:10px;"><br>
+					<input type="email" name="email" placeholder="<?php echo esc_attr__( 'Your Email', 'woocommerce' ); ?>" required style="width:100%;margin-bottom:10px;"><br>
+					<input type="hidden" name="product_id" id="notifyProductId">
+					<input type="hidden" name="flavor_name" id="notifyFlavorName">
+					<input type="hidden" name="security" id="ms_notify_form_nonce" value="<?php echo esc_attr( wp_create_nonce( 'ms_notify_nonce' ) ); ?>">
+					<button type="submit" style="background:#0073aa;color:#fff;padding:8px 12px;border:none;cursor:pointer;"><?php echo esc_html__( 'Send', 'woocommerce' ); ?></button>
+				</form>
+			</div>
+		</div>
+
+		<script>
+		document.addEventListener("DOMContentLoaded", function () {
+			document.addEventListener("change", function (e) {
+				if (e.target && e.target.id.startsWith("flavor-select-")) {
+					let selected = e.target.options[e.target.selectedIndex];
+					let flavorText = selected.textContent;
+					let flavorValue = selected.value;
+
+					let existingBtn = e.target.parentNode.querySelector(".notifyMeBtn");
+					if (existingBtn) existingBtn.remove();
+
+					if (flavorText.includes("(Out of stock)")) {
+						let btn = document.createElement("button");
+						btn.type = "button";
+						btn.className = "notifyMeBtn";
+						btn.textContent = "Notify Me";
+						btn.style.cssText = "margin-top:5px;background:#0073aa;color:#fff;padding:5px 10px;border:none;cursor:pointer;";
+						e.target.insertAdjacentElement("afterend", btn);
+
+						btn.addEventListener("click", function () {
+							document.getElementById("notifyFlavorName").value = flavorValue || flavorText;
+							document.getElementById("notifyProductId").value = "<?php echo esc_js( get_the_ID() ); ?>";
+							document.getElementById("notifyProductInfo").textContent = "Notify for " + flavorText;
+							document.getElementById("notifyModal").style.display = "flex";
+						});
+					}
+				}
+			});
+
+			document.getElementById('notifyForm').addEventListener('submit', function(e) {
+				e.preventDefault();
+
+				let formData = new FormData(this);
+				formData.append('action', 'notify_me_email');
+
+				fetch('<?php echo esc_url( admin_url( "admin-ajax.php" ) ); ?>', {
+					method: 'POST',
+					body: formData
+				})
+				.then(response => response.json())
+				.then(data => {
+					if (data.success) {
+						alert('Notification request sent successfully!');
+					} else {
+						alert(data.data || 'Failed to send notification. Please try again.');
+					}
+					document.getElementById("notifyModal").style.display = "none";
+				})
+				.catch(err => {
+					console.error(err);
+					alert('Error sending notification.');
+				});
+			});
+		});
+		</script>
+
+		<style>
+		.notifyMeBtn {
+			height:35px;width:auto;display:table;margin:15px 0!important;background-color:#f50133!important;color:#fff!important;font-weight:500;text-transform:uppercase;padding:0 25px!important;border-radius:50px;position:relative;
+		}
+		.notifyMeBtn::before {
+			content:"";width:15px;height:15px;border-radius:100px;position:absolute;background-color:#fff;left:6px;top:30%;
+		}
+		.notify-modal-content {
+			width:40%;padding:20px;position:relative;border-radius:15px;
+		}
+		.notify-modal-content button.notify-close {
+			margin:0;position:absolute;z-index:10;right:-5px;top:-5px;height:30px;width:30px;font-size:16px;background:#f50133;border:none;color:#fff;font-weight:bold;border-radius:50px;padding:0!important;box-shadow:0 0 3px #000;
+		}
+		#notifyForm input[type="text"], #notifyForm input[type="email"]{
+			height:40px;width:100%;padding:0 15px;color:#333;font-size:14px;line-height:40px;border-radius:50px;box-shadow:none;
+		}
+		#notifyForm textarea {height:50px;width:100%;padding:0 15px;color:#333;font-size:15px;line-height:40px;border-radius:50px;box-shadow:none;}
+		#notifyForm button {border:none;cursor:pointer;height:35px;width:auto;display:table;margin:0!important;background-color:#f50133!important;color:#fff!important;font-weight:500;text-transform:uppercase;padding:0 25px!important;border-radius:50px;position:relative;transition:all .3s;}
+		#notifyForm button:hover{background-color:#000!important;color:#fff!important;transition:all .3s;}
+		@media screen and (max-width:480px){ .notify-modal-content { width:93%; padding:20px 15px; } }
+		</style>
+		<?php
+	endif;
+} );
+
+/**
+ * DB table creation (kept from original)
+ */
+function ms_create_notify_table() {
+	global $wpdb;
+	$table_name      = $wpdb->prefix . 'ms_notify_requests';
+	$charset_collate = $wpdb->get_charset_collate();
+
+	$sql = "CREATE TABLE IF NOT EXISTS $table_name (
+		id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+		name varchar(255) NOT NULL,
+		email varchar(255) NOT NULL,
+		product_id bigint(20) unsigned NOT NULL,
+		flavor varchar(255) NOT NULL,
+		status varchar(20) DEFAULT 'pending',
+		submitted_at datetime DEFAULT CURRENT_TIMESTAMP,
+		notified_at datetime DEFAULT NULL,
+		PRIMARY KEY (id)
+	) $charset_collate;";
+
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	dbDelta( $sql );
+}
+
+function ms_check_and_update_notify_table() {
+	global $wpdb;
+	$table_name = $wpdb->prefix . 'ms_notify_requests';
+
+	$columns      = $wpdb->get_results( "SHOW COLUMNS FROM $table_name", ARRAY_A );
+	$column_names = wp_list_pluck( $columns, 'Field' );
+
+	if ( ! in_array( 'status', $column_names, true ) ) {
+		$wpdb->query( "ALTER TABLE $table_name ADD COLUMN status varchar(20) DEFAULT 'pending'" ); // phpcs:ignore WordPress.DB
+	}
+	if ( ! in_array( 'notified_at', $column_names, true ) ) {
+		$wpdb->query( "ALTER TABLE $table_name ADD COLUMN notified_at datetime DEFAULT NULL" ); // phpcs:ignore WordPress.DB
+	}
+}
+add_action( 'plugins_loaded', 'ms_check_and_update_notify_table' );
+
+/**
+ * AJAX: store notify request (secured with nonce)
+ */
+add_action( 'wp_ajax_notify_me_email', 'ms_notify_me_email' );
+add_action( 'wp_ajax_nopriv_notify_me_email', 'ms_notify_me_email' );
+
+function ms_notify_me_email() {
+	check_ajax_referer( 'ms_notify_nonce', 'security' );
+
+	global $wpdb;
+	$table_name = $wpdb->prefix . 'ms_notify_requests';
+
+	$name        = sanitize_text_field( $_POST['name'] ?? '' );
+	$email       = sanitize_email( $_POST['email'] ?? '' );
+	$flavor      = sanitize_text_field( $_POST['flavor_name'] ?? '' );
+	$product_id  = intval( $_POST['product_id'] ?? 0 );
+	if ( empty( $name ) || empty( $email ) || empty( $flavor ) || empty( $product_id ) ) {
+		wp_send_json_error( 'Invalid form data.' );
+	}
+	$product_title = get_the_title( $product_id );
+
+	$exists = $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT id FROM $table_name WHERE email = %s AND product_id = %d AND flavor = %s",
+			$email,
+			$product_id,
+			$flavor
+		)
+	);
+
+	if ( ! $exists ) {
+		$wpdb->insert(
+			$table_name,
+			array(
+				'name'       => $name,
+				'email'      => $email,
+				'product_id' => $product_id,
+				'flavor'     => $flavor,
+			),
+			array( '%s', '%s', '%d', '%s' )
+		);
+	}
+
+	$admin_email = get_option( 'admin_email' ) ?: 'sales@thevapersworld.com';
+	$subject     = "Notify Me Request - {$product_title}";
+	$body        = wp_kses_post(
+		"
+		<h2>Notify Me Request</h2>
+		<p><strong>Name:</strong> {$name}</p>
+		<p><strong>Email:</strong> {$email}</p>
+		<p><strong>Flavor:</strong> {$flavor}</p>
+		<p><strong>Product:</strong> {$product_title}</p>"
+	);
+	$headers     = array(
+		'Content-Type: text/html; charset=UTF-8',
+		'From: The Vapers World <sales@thevapersworld.com>',
+	);
+
+	$sent = wp_mail( $admin_email, $subject, $body, $headers );
+	if ( ! $sent ) {
+		wp_send_json_error( 'Failed to send email. Please check mail settings.' );
+	} else {
+		wp_send_json_success( 'Notification request sent to admin.' );
+	}
+}
+
+/**
+ * Remove notify duplicates (kept)
+ */
+function ms_remove_notify_duplicates() {
+	global $wpdb;
+	$table_name = $wpdb->prefix . 'ms_notify_requests';
+	$wpdb->query( "
+		DELETE t1 FROM $table_name t1
+		INNER JOIN $table_name t2 
+		WHERE t1.id < t2.id 
+		  AND t1.email = t2.email 
+		  AND t1.product_id = t2.product_id 
+		  AND t1.flavor = t2.flavor
+	" ); // phpcs:ignore WordPress.DB
+}
+
+/**
+ * Auto-trigger Notify Me emails when flavor stock is updated
+ */
+add_filter( 'update_post_metadata', function ( $check, $object_id, $meta_key, $meta_value ) {
+	if ( '_custom_flavor_data' !== $meta_key ) {
+		return $check;
+	}
+
+	$old_flavors = get_post_meta( $object_id, '_custom_flavor_data', true );
+	$new_flavors = is_array( $meta_value ) ? $meta_value : array();
+
+	$old_stock_map = array();
+	if ( is_array( $old_flavors ) ) {
+		foreach ( $old_flavors as $old ) {
+			$old_stock_map[ $old['flavor'] ] = intval( $old['stock'] );
+		}
+	}
+
+	foreach ( $new_flavors as $flavor ) {
+		$slug             = $flavor['flavor'];
+		$new_stock        = intval( $flavor['stock'] );
+		$old_stock        = isset( $old_stock_map[ $slug ] ) ? $old_stock_map[ $slug ] : 0;
+		$buy_back_enabled = ( $flavor['buy_back_order'] ?? 'no' ) === 'yes';
+
+		if ( ( $old_stock <= 0 && $new_stock > 0 ) || $buy_back_enabled ) {
+			error_log( "Notify Triggered for Flavor: $slug (was $old_stock, now $new_stock)" );
+			ms_send_notify_emails_for_flavor( $object_id, $slug );
+		}
+	}
+
+	return $check;
+}, 10, 4 );
+
+function ms_send_notify_emails_for_flavor( $product_id, $flavor_slug ) {
+	global $wpdb;
+	$table_name = $wpdb->prefix . 'ms_notify_requests';
+
+	$pending_requests = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT * FROM $table_name WHERE product_id = %d AND flavor = %s AND status = 'pending'",
+			$product_id,
+			$flavor_slug
+		)
+	);
+
+	foreach ( $pending_requests as $req ) {
+		$product_title = get_the_title( $product_id );
+		$subject       = "Restock Notification: {$product_title}";
+		$message       = "
+			<h2>Good news!</h2>
+			<p>The flavor <strong>{$flavor_slug}</strong> for product <strong>{$product_title}</strong> is now available. You can order it now.</p>
+		";
+		$headers       = array( 'Content-Type: text/html; charset=UTF-8' );
+
+		wp_mail( $req->email, $subject, $message, $headers );
+
+		$wpdb->update(
+			$table_name,
+			array(
+				'status'      => 'notified',
+				'notified_at' => current_time( 'mysql' ),
+			),
+			array( 'id' => $req->id ),
+			array( '%s', '%s' ),
+			array( '%d' )
+		);
+	}
+}
+
+/**
+ * Admin JS product-type toggle (kept)
+ */
+add_action( 'admin_footer', function() {
+	global $post_type;
+	if ( 'product' === $post_type ) : ?>
+		<script>
+		jQuery(function($){
+			$('#product-type').on('change', function() {
+				if ($(this).val() === 'multiple_selection') {
+					$('.show_if_multiple_selection').show();
+				} else {
+					$('.show_if_multiple_selection').hide();
+				}
+			}).trigger('change');
+		});
+		</script>
+	<?php
+	endif;
+} );
+
+/**
+ * Enable public archives for all pa_* taxonomies (kept)
+ */
+add_action( 'init', function() {
+	if ( ! ms_wc_is_active() ) {
+		return;
+	}
+	global $wp_taxonomies;
+	foreach ( $wp_taxonomies as $taxonomy => $object ) {
+		if ( 0 === strpos( $taxonomy, 'pa_' ) ) {
+			$wp_taxonomies[ $taxonomy ]->public  = true;
+			$wp_taxonomies[ $taxonomy ]->rewrite = array(
+				'slug'       => str_replace( 'pa_', '', $taxonomy ),
+				'with_front' => false,
+			);
+		}
+	}
+}, 20 );
+
+
+
+/**
+ * External admin pages & alerts (kept)
+ */
+require_once __DIR__ . '/ms-flavor-stock-report.php';
+require_once __DIR__ . '/ms-flavor-sales-report.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-low-stock-alert.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-notify-requests-page.php';
