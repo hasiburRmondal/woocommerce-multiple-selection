@@ -2,6 +2,7 @@
 Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
 
 #########################################################
+
 Key Features
 1. Multiple Selection Product Type
 New product type: multiple_selection.
