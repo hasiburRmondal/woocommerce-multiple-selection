@@ -113,7 +113,7 @@ add_action('plugins_loaded', function () {
   if (!is_admin()) return;
 
   if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
-    require_once __DIR__ . '/inc/plugin-update-checker/plugin-update-checker.php';
+    require_once __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
   }
 
   $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
@@ -795,7 +795,7 @@ add_action( 'woocommerce_single_product_summary', function() {
 	?>
 	<form class="cart" action="<?php echo esc_url( apply_filters( 'woocommerce_add_to_cart_form_action', $product->get_permalink() ) ); ?>" method="post" enctype='multipart/form-data'>
 		<div class="quantity-tabs" style="margin-bottom:20px;">
-			<p><?php esc_html_e( 'Select Quantity option', 'woocommerce' ); ?></p>
+			<p><?php esc_html_e( 'Select Quantity option Test', 'woocommerce' ); ?></p>
 			<?php foreach ( $quantities as $key => $qty ) : ?>
 				<button type="button" class="qty-tab" data-key="<?php echo esc_attr( $key ); ?>" data-pieces="<?php echo esc_attr( $qty['pieces'] ?? '' ); ?>" data-price="<?php echo esc_attr( $qty['price'] ?? '' ); ?>" style="margin-right:10px;padding:8px 16px;background:#f1f1f1;border:1px solid #ccc;cursor:pointer;"><?php echo esc_html( $qty['title'] ?? '' ); ?></button>
 			<?php endforeach; ?>
