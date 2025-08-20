@@ -110,33 +110,29 @@ function ms_get_github_token() {
  */
 // Safe GitHub updater: admin-only, token optional.
 add_action('plugins_loaded', function () {
-    if ( ! is_admin() ) return;                     // never touch frontend
-    if ( defined('MS_DISABLE_UPDATER') && MS_DISABLE_UPDATER ) return;
+  if (!is_admin()) return;
 
-    // Load PUC
-    if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
-        require_once __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
+  if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
+    require_once __DIR__ . '/inc/plugin-update-checker/plugin-update-checker.php';
+  }
+
+  $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
+    'https://github.com/hasiburRmondal/woocommerce-multiple-selection',   // <-- put your real repo URL
+    __FILE__,
+    'multiple-selection-product-type'  // your plugin slug/folder name
+  );
+
+  // If your repo uses "main":
+  $checker->setBranch('main');
+
+  if ($api = $checker->getVcsApi()) {
+    $api->enableReleaseAssets();
+    if (function_exists('ms_get_github_token') && ($t = ms_get_github_token())) {
+      $api->setAuthentication($t);    // token optional for public, required for private
     }
+  }
+});
 
-    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
-        'https://github.com/hasiburRmondal/woocommerce-multiple-selection.git',   // <-- your repo
-        __FILE__,
-        'woocommerce-multiple-selection'
-    );
-
-    if ($api = $checker->getVcsApi()) {
-        $api->enableReleaseAssets();
-        if (function_exists('ms_get_github_token')) {
-            $t = ms_get_github_token();             // may be empty
-            if (!empty($t)) {
-                $api->setAuthentication($t);        // only if present
-            }
-        }
-    }
-
-    // Optional: choose a branch
-    // $checker->setBranch('main');
-}, 20);
 
 add_action('admin_notices', function () {
     if (!current_user_can('manage_options')) return;
