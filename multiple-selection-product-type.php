@@ -70,6 +70,13 @@ add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links)
     return $links;
 });
 
+add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links) {
+    $url = admin_url('admin.php?page=wms-licence');
+    array_unshift($links, '<a href="' . esc_url($url) . '">' . esc_html__('WMS Licence', 'woocommerce-multiple-selection') . '</a>');
+    return $links;
+});
+
+
 // Row meta links (under the description)
 add_filter('plugin_row_meta', function ($links, $file) {
     if ($file === plugin_basename(__FILE__)) {
@@ -78,6 +85,153 @@ add_filter('plugin_row_meta', function ($links, $file) {
     }
     return $links;
 }, 10, 2);
+
+/**
+ * ---------------------------------------------------------------------
+ * GitHub: Helper to fetch the token
+ * ---------------------------------------------------------------------
+ */
+function ms_get_github_token() {
+    // filter → env → constant → option
+    $t = apply_filters('ms_github_token', null);
+    if ($t) return $t;
+    $t = getenv('MS_GITHUB_TOKEN');
+    if ($t) return $t;
+    if (defined('MS_GITHUB_TOKEN') && MS_GITHUB_TOKEN) return MS_GITHUB_TOKEN;
+    $t = get_option('ms_github_token');
+    return $t ?: null;
+}
+
+
+/**
+ * ---------------------------------------------------------------------
+ * GitHub Auto Updates via Plugin Update Checker ---
+ * ---------------------------------------------------------------------
+ */
+// Safe GitHub updater: admin-only, token optional.
+add_action('plugins_loaded', function () {
+    if ( ! is_admin() ) return;                     // never touch frontend
+    if ( defined('MS_DISABLE_UPDATER') && MS_DISABLE_UPDATER ) return;
+
+    // Load PUC
+    if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
+        require_once __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
+    }
+
+    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
+        'https://github.com/hasiburRmondal/woocommerce-multiple-selection.git',   // <-- your repo
+        __FILE__,
+        'woocommerce-multiple-selection'
+    );
+
+    if ($api = $checker->getVcsApi()) {
+        $api->enableReleaseAssets();
+        if (function_exists('ms_get_github_token')) {
+            $t = ms_get_github_token();             // may be empty
+            if (!empty($t)) {
+                $api->setAuthentication($t);        // only if present
+            }
+        }
+    }
+
+    // Optional: choose a branch
+    // $checker->setBranch('main');
+}, 20);
+
+add_action('admin_notices', function () {
+    if (!current_user_can('manage_options')) return;
+    if (ms_get_github_token()) return;
+
+    $url = admin_url('admin.php?page=wms-licence');
+    echo '<div class="notice notice-warning"><p>'
+        . esc_html__('WMSP updates are disabled until you add a GitHub token.', 'woocommerce-multiple-selection')
+        . ' <a href="' . esc_url($url) . '">' . esc_html__('Add token now', 'woocommerce-multiple-selection') . '</a>'
+        . '</p></div>';
+});
+
+
+/**
+ * ---------------------------------------------------------------------
+ * Admin Menu: WMSP Type (top-level) + WMS Licence (submenu)
+ * ---------------------------------------------------------------------
+ */
+add_action('admin_menu', function () {
+    // Top-level menu
+    add_menu_page(
+        __('WMSP Type', 'woocommerce-multiple-selection'),   // Page title
+        __('WMSP Type', 'woocommerce-multiple-selection'),   // Menu title
+        'manage_options',                                     // Capability
+        'wmsp-type',                                          // Menu slug
+        'ms_wmsp_type_page_screen',                           // Callback
+        'dashicons-products',                                 // Icon
+        56                                                    // Position (near WooCommerce)
+    );
+
+    // Submenu: WMS Licence (token settings)
+    add_submenu_page(
+        'wmsp-type',                                          // Parent slug (top-level above)
+        __('WMS Licence', 'woocommerce-multiple-selection'),  // Page title
+        __('WMS Licence', 'woocommerce-multiple-selection'),  // Menu title
+        'manage_options',                                     // Capability
+        'wms-licence',                                        // Submenu slug
+        'ms_wms_licence_page_screen'                          // Callback
+    );
+});
+
+// Optional: main page screen (can be a simple intro or redirect to Licence)
+if (!function_exists('ms_wmsp_type_page_screen')) {
+function ms_wmsp_type_page_screen() {
+    if (!current_user_can('manage_options')) return;
+    ?>
+    <div class="wrap">
+        <h1><?php esc_html_e('WMSP Type', 'woocommerce-multiple-selection'); ?></h1>
+        <p><?php esc_html_e('Welcome to WMSP Type. Use the submenu “WMS Licence” to configure update access.', 'woocommerce-multiple-selection'); ?></p>
+        <p><a class="button button-primary" href="<?php echo esc_url( admin_url('admin.php?page=wms-licence') ); ?>">
+            <?php esc_html_e('Go to WMS Licence', 'woocommerce-multiple-selection'); ?>
+        </a></p>
+    </div>
+    <?php
+}}
+ 
+// Submenu screen: WMS Licence (token form)
+if (!function_exists('ms_wms_licence_page_screen')) {
+function ms_wms_licence_page_screen() {
+    if (!current_user_can('manage_options')) return;
+
+    if (isset($_POST['ms_nonce']) && wp_verify_nonce($_POST['ms_nonce'], 'ms_save_token')) {
+        $token = isset($_POST['ms_github_token']) ? trim(sanitize_text_field($_POST['ms_github_token'])) : '';
+        update_option('ms_github_token', $token);
+        echo '<div class="updated"><p>' . esc_html__('Token saved.', 'woocommerce-multiple-selection') . '</p></div>';
+        // Force WP to re-check updates right away
+        delete_site_transient('update_plugins');
+    }
+
+    $current = get_option('ms_github_token', '');
+    ?>
+    <div class="wrap">
+        <h1><?php esc_html_e('WMS Licence', 'woocommerce-multiple-selection'); ?></h1>
+        <p><?php esc_html_e('Enter a read-only GitHub token with repository read access for private updates.', 'woocommerce-multiple-selection'); ?></p>
+        <form method="post">
+            <?php wp_nonce_field('ms_save_token', 'ms_nonce'); ?>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><label for="ms_github_token"><?php esc_html_e('GitHub Token', 'woocommerce-multiple-selection'); ?></label></th>
+                    <td>
+                        <input type="password" id="ms_github_token" name="ms_github_token"
+                               value="<?php echo esc_attr($current); ?>" class="regular-text" autocomplete="off">
+                        <p class="description">
+                            <?php esc_html_e('Use a fine-grained personal access token with read-only access to the repo. Leave blank to remove.', 'woocommerce-multiple-selection'); ?>
+                        </p>
+                    </td>
+                </tr>
+            </table>
+            <?php submit_button(__('Save Token', 'woocommerce-multiple-selection')); ?>
+        </form>
+    </div>
+    <?php
+}}
+
+
 
 /**
  * ---------------------------------------------------------------------
