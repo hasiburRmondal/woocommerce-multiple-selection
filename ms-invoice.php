@@ -415,65 +415,40 @@ small.muted { color:#666; }
           <?php endif; ?>
           </div>
           <?php echo $flavor_html; ?>
-          <?php
-            // Tidy grid for non-WMSP meta; also merges First/Second/Third Flavor into a single "Flavors" row.
+            <?php
+            // Neat grid for non‑WMSP meta; render *each* flavor as its own row with ordinal labels.
             $item_meta = $item->get_formatted_meta_data();
             if ( ! empty( $item_meta ) ) {
 
                 $rows        = array();   // label => value
-                $flavors     = array();   // collect flavor values here
-                $has_qty     = false;
-                $has_nic     = false;
+                $flavors     = array();   // orderKey => value
 
                 foreach ( $item_meta as $meta ) {
-                    // Skip our custom selection blob or hidden keys just in case
-                    if ( '_custom_selection_data' === $meta->key ) continue;
+                    if ( '_custom_selection_data' === $meta->key ) continue; // skip our bundle blob
 
                     $label = trim( preg_replace( '/\s*:\s*$/', '', wp_strip_all_tags( $meta->display_key, true ) ) );
                     $value = trim( wp_strip_all_tags( $meta->display_value, true ) );
-
                     if ( $value === '' ) continue;
 
-                    // Normalize some common labels
-                    $norm = strtolower( $label );
-
-                    // Collect flavors like "First Flavor", "Second Flavor", "Third Flavor", etc.
+                    // Collect any key that includes the word "Flavor"
                     if ( preg_match( '/flavor/i', $label ) ) {
-                        // Try to order by any leading ordinal/number
                         $orderKey = 999;
-                        if ( preg_match( '/first/i', $label ) )   $orderKey = 1;
+                        if     ( preg_match( '/first/i',  $label ) ) $orderKey = 1;
                         elseif ( preg_match( '/second/i', $label ) ) $orderKey = 2;
-                        elseif ( preg_match( '/third/i', $label ) )  $orderKey = 3;
+                        elseif ( preg_match( '/third/i',  $label ) ) $orderKey = 3;
                         elseif ( preg_match( '/fourth/i', $label ) ) $orderKey = 4;
-                        elseif ( preg_match( '/fifth/i', $label ) )  $orderKey = 5;
-                        elseif ( preg_match( '/(\d+)/', $label, $m ) ) $orderKey = intval( $m[1] );
+                        elseif ( preg_match( '/fifth/i',  $label ) ) $orderKey = 5;
+                        elseif ( preg_match( '/(\d+)/',   $label, $m ) ) $orderKey = (int) $m[1];
                         $flavors[ $orderKey ] = $value;
                         continue;
                     }
 
-                    if ( false !== strpos( $norm, 'nic' ) && false !== strpos( $norm, 'level' ) ) {
-                        $rows['Nic Level'] = $value;
-                        $has_nic = true;
-                        continue;
-                    }
-
-                    if ( 'quantity' === $norm ) {
-                        $rows['Quantity'] = $value;
-                        $has_qty = true;
-                        continue;
-                    }
-
-                    // Fallback: include other public metas
+                    // Everything else shows as-is
                     $rows[ $label ] = $value;
                 }
 
-                // Merge flavors row if we collected any
-                if ( ! empty( $flavors ) ) {
-                    ksort( $flavors, SORT_NUMERIC );
-                    $rows['Flavors'] = implode( ', ', array_values( $flavors ) );
-                }
-
-                if ( ! empty( $rows ) ) : ?>
+                // Output in a tidy grid
+                if ( ! empty( $rows ) || ! empty( $flavors ) ) : ?>
                     <div class="meta-grid">
                         <?php foreach ( $rows as $lbl => $val ) : ?>
                             <div class="meta-row">
@@ -481,10 +456,26 @@ small.muted { color:#666; }
                                 <div class="meta-value"><?php echo esc_html( $val ); ?></div>
                             </div>
                         <?php endforeach; ?>
+
+                        <?php
+                        if ( ! empty( $flavors ) ) :
+                            ksort( $flavors, SORT_NUMERIC );
+                            $ord = array(1=>'First',2=>'Second',3=>'Third',4=>'Fourth',5=>'Fifth',6=>'Sixth',7=>'Seventh',8=>'Eighth',9=>'Ninth',10=>'Tenth');
+                            foreach ( $flavors as $k => $val ) :
+                                $lbl = $ord[$k] ?? ( sprintf( '%sth', (int)$k ) );
+                        ?>
+                            <div class="meta-row">
+                                <div class="meta-label"><?php echo esc_html( $lbl . ' Flavor' ); ?>:</div>
+                                <div class="meta-value"><?php echo esc_html( $val ); ?></div>
+                            </div>
+                        <?php
+                            endforeach;
+                        endif;
+                        ?>
                     </div>
                 <?php endif;
             }
-          ?>
+            ?>
         </td>
         <td class="right"><?php echo esc_html( wc_format_decimal($qty, 0) ); ?></td>
         <?php if ( 'yes' === $s['show_price'] ) : ?>
@@ -523,13 +514,31 @@ small.muted { color:#666; }
         <?php endforeach; ?>
     <?php endif; ?>
 
-    <!-- Cart discount (negative row if any coupons/discounts applied) -->
-    <?php if ( $order->get_discount_total() > 0 ) : ?>
-        <tr>
+    <!-- Cart discount with coupon codes -->
+    <?php
+    $discount_total = (float) $order->get_discount_total();
+    if ( $discount_total > 0 ) :
+        // Get coupon codes (works in modern WC). Fallback to items if needed.
+        $codes = method_exists( $order, 'get_coupon_codes' )
+            ? $order->get_coupon_codes()
+            : array_map(
+                function($i){ return $i->get_code(); },
+                $order->get_items( 'coupon' )
+            );
+        // Pretty printable codes
+        $codes_str = !empty($codes) ? implode(', ', array_map('wc_format_coupon_code', $codes)) : '';
+    ?>
+    <tr>
         <th class="right" colspan="3"><?php esc_html_e('Cart discount', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right">-<?php echo wp_kses_post( wc_price( $order->get_discount_total(), array('currency'=>$order->get_currency()) ) ); ?></td>
-        </tr>
+        <td class="right">
+        -<?php echo wp_kses_post( wc_price( $discount_total, array('currency'=>$order->get_currency()) ) ); ?>
+        <?php if ( $codes_str ) : ?>
+            <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $codes_str ); ?></small></div>
+        <?php endif; ?>
+        </td>
+    </tr>
     <?php endif; ?>
+
 
     <!-- Fees (each fee; shows "via {fee name}") -->
     <?php foreach ( $order->get_fees() as $fee_id => $fee_item ) :
