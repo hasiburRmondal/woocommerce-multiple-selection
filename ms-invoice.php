@@ -334,167 +334,198 @@ small.muted { color:#666; }
     <?php endif; ?>
   </div>
 
-  <h2 style="margin-top:18px;"><?php esc_html_e('Items', 'woocommerce-multiple-selection'); ?></h2>
-  <table class="table">
-    <thead>
-      <tr>
-        <th><?php esc_html_e('Product', 'woocommerce-multiple-selection'); ?></th>
-        <th class="right"><?php esc_html_e('Qty', 'woocommerce-multiple-selection'); ?></th>
-        <?php if ( 'yes' === $s['show_price'] ) : ?>
-          <th class="right"><?php esc_html_e('Price', 'woocommerce-multiple-selection'); ?></th>
-          <th class="right"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
+<h2 style="margin-top:18px;"><?php esc_html_e('Items', 'woocommerce-multiple-selection'); ?></h2>
+<table class="table">
+  <thead>
+    <tr>
+      <th><?php esc_html_e('Product', 'woocommerce-multiple-selection'); ?></th>
+      <th class="right"><?php esc_html_e('Qty', 'woocommerce-multiple-selection'); ?></th>
+      <?php if ( 'yes' === $s['show_price'] ) : ?>
+        <th class="right"><?php esc_html_e('Price', 'woocommerce-multiple-selection'); ?></th>
+        <th class="right"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
+      <?php endif; ?>
+    </tr>
+  </thead>
+  <tbody>
+    <?php foreach ( $order->get_items() as $item_id => $item ) :
+
+          $product   = $item->get_product();
+          $name      = $item->get_name();
+          $sku       = $product ? $product->get_sku() : '';
+          $qty       = $item->get_quantity();
+          $subtotal  = (float) $item->get_subtotal(); // before discounts
+          $total     = (float) $item->get_total();    // after discounts (pre-refund)
+          $currency  = $order->get_currency();
+
+          // ------ Build WMSP flavor block if present ------
+          $flavor_html = '';
+          if ( 'yes' === $s['show_flavor_meta'] ) {
+              $custom_data = $item->get_meta('_custom_selection_data');
+
+              if ( ! empty($custom_data) && is_array($custom_data) ) {
+                  // Nic strength from first flavor suffix (using your helper)
+                  if ( function_exists('ms_split_flavor_name') && !empty($custom_data['flavors'][0]) ) {
+                      $parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
+                      if ( ! empty($parts['suffix']) ) {
+                          $flavor_html .= '<div><small class="muted">'.esc_html__('Nic Level:', 'woocommerce-multiple-selection').'</small> '.esc_html($parts['suffix']).'</div>';
+                      }
+                  }
+
+                  // Quantity title
+                  $quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
+                  if ( is_array($quantities) && isset($custom_data['key'], $quantities[$custom_data['key']]) ) {
+                      $flavor_html .= '<div><small class="muted">'.esc_html__('Quantity:', 'woocommerce-multiple-selection').'</small> '.esc_html($quantities[$custom_data['key']]['title']).'</div>';
+                  }
+
+                  // Each flavor with optional per-flavor SKU
+                  $flavor_meta = get_post_meta( $item->get_product_id(), '_custom_flavor_data', true );
+                  $sku_map = array();
+                  if ( is_array($flavor_meta) ) {
+                      foreach ( $flavor_meta as $fm ) {
+                          if ( !empty($fm['flavor']) ) $sku_map[$fm['flavor']] = $fm['sku'] ?? '';
+                      }
+                  }
+
+                  $taxonomy = function_exists('ms_get_flavor_taxonomy') ? ms_get_flavor_taxonomy( $item->get_product_id() ) : '';
+                  if ( !empty($custom_data['flavors']) && is_array($custom_data['flavors']) ) {
+                      $ord = array( 'First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth' );
+                      foreach ( $custom_data['flavors'] as $i => $slug ) {
+                          $label   = $ord[$i] ?? ( ($i+1).'th' );
+                          $display = $slug;
+                          if ( function_exists('ms_split_flavor_name') ) {
+                              $p = ms_split_flavor_name( $item->get_product_id(), $slug );
+                              $display = $p['prefix'];
+                          } elseif ( $taxonomy ) {
+                              $term = get_term_by('slug', $slug, $taxonomy);
+                              if ( $term ) $display = $term->name;
+                          }
+                          $ffsku = $sku_map[$slug] ?? '';
+                          $flavor_html .= '<div><small class="muted">'.esc_html($label.' Flavor:').'</small> '.esc_html($display);
+                          if ( $ffsku && 'yes' === $s['show_sku'] ) {
+                              $flavor_html .= ' <small class="muted">[SKU: '.esc_html($ffsku).']</small>';
+                          }
+                          $flavor_html .= '</div>';
+                      }
+                  }
+              }
+          }
+    ?>
+    <tr>
+      <td>
+        <div><strong><?php echo esc_html($name); ?></strong>
+        <?php if ( 'yes' === $s['show_sku'] && $sku ) : ?>
+          <small class="muted"> &nbsp;•&nbsp; <?php echo esc_html__('SKU','woocommerce-multiple-selection'); ?>: <?php echo esc_html($sku); ?></small>
         <?php endif; ?>
-      </tr>
-    </thead>
-    <tbody>
-      <?php foreach ( $order->get_items() as $item_id => $item ) :
-            $product = $item->get_product();
-            $name    = $item->get_name();
-            $sku     = $product ? $product->get_sku() : '';
-            $qty     = $item->get_quantity();
-            $subtotal = $item->get_subtotal();
-            $total    = $item->get_total();
-            $custom_data = $item->get_meta('_custom_selection_data');
+        </div>
 
-            // Build flavor details (reusing your helper if available).
-            $flavor_html = '';
-            if ( 'yes' === $s['show_flavor_meta'] && !empty($custom_data) && is_array($custom_data) ) {
-                $labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
+        <?php
+          // WMSP block (if any)
+          if ( $flavor_html ) {
+              echo '<div class="flavors" style="margin-top:6px;">'.$flavor_html.'</div>';
+          }
 
-                // Nic strength from first flavor suffix (if your helper exists)
-                if ( function_exists('ms_split_flavor_name') && !empty($custom_data['flavors'][0]) ) {
-                    $parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
-                    if ( ! empty($parts['suffix']) ) {
-                        $flavor_html .= '<div><strong>'.esc_html__('Nic Strength:', 'woocommerce-multiple-selection').'</strong> '.esc_html($parts['suffix']).'</div>';
-                    }
-                }
+          // Non‑WMSP item meta formatted nicely (including First/Second/Third Flavor)
+          $item_meta = $item->get_formatted_meta_data();
+          if ( ! empty( $item_meta ) ) {
+              $rows    = array(); // label => value
+              $flavors = array(); // orderKey => value
 
-                // Quantity title
-                $quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
-                if ( is_array($quantities) && isset($custom_data['key'], $quantities[$custom_data['key']]) ) {
-                    $flavor_html .= '<div><strong>'.esc_html__('Quantity:', 'woocommerce-multiple-selection').'</strong> '.esc_html($quantities[$custom_data['key']]['title']).'</div>';
-                }
+              foreach ( $item_meta as $meta ) {
+                  if ( '_custom_selection_data' === $meta->key ) continue;
 
-                // Each flavor with optional per-flavor SKU
-                $flavor_meta = get_post_meta( $item->get_product_id(), '_custom_flavor_data', true );
-                $sku_map = array();
-                if ( is_array($flavor_meta) ) {
-                    foreach ( $flavor_meta as $fm ) {
-                        if ( !empty($fm['flavor']) ) $sku_map[$fm['flavor']] = $fm['sku'] ?? '';
-                    }
-                }
+                  $label = trim( preg_replace( '/\s*:\s*$/', '', wp_strip_all_tags( $meta->display_key, true ) ) );
+                  $value = trim( wp_strip_all_tags( $meta->display_value, true ) );
+                  if ( $value === '' ) continue;
 
-                $taxonomy = function_exists('ms_get_flavor_taxonomy') ? ms_get_flavor_taxonomy( $item->get_product_id() ) : '';
-                if ( !empty($custom_data['flavors']) && is_array($custom_data['flavors']) ) {
-                    foreach ( $custom_data['flavors'] as $i => $slug ) {
-                        $label = $labels[$i] ?? ($i+1).'th';
-                        $display = $slug;
-                        if ( function_exists('ms_split_flavor_name') ) {
-                            $p = ms_split_flavor_name( $item->get_product_id(), $slug );
-                            $display = $p['prefix'];
-                        } elseif ( $taxonomy ) {
-                            $term = get_term_by('slug', $slug, $taxonomy);
-                            if ( $term ) $display = $term->name;
-                        }
-                        $ffsku = $sku_map[$slug] ?? '';
-                        $flavor_html .= '<div><strong>'.esc_html($label.' Flavor:').'</strong> '.esc_html($display);
-                        if ( $ffsku && 'yes' === $s['show_sku'] ) {
-                            $flavor_html .= ' <small>[SKU: '.esc_html($ffsku).']</small>';
-                        }
-                        $flavor_html .= '</div>';
-                    }
-                }
-                if ( $flavor_html ) $flavor_html = '<div class="flavors">'.$flavor_html.'</div>';
-            }
+                  if ( preg_match( '/flavor/i', $label ) ) {
+                      $orderKey = 999;
+                      if     ( preg_match( '/first/i',  $label ) ) $orderKey = 1;
+                      elseif ( preg_match( '/second/i', $label ) ) $orderKey = 2;
+                      elseif ( preg_match( '/third/i',  $label ) ) $orderKey = 3;
+                      elseif ( preg_match( '/fourth/i', $label ) ) $orderKey = 4;
+                      elseif ( preg_match( '/fifth/i',  $label ) ) $orderKey = 5;
+                      elseif ( preg_match( '/(\d+)/',   $label, $m ) ) $orderKey = (int) $m[1];
+                      $flavors[ $orderKey ] = $value;
+                      continue;
+                  }
+
+                  $rows[ $label ] = $value;
+              }
+
+              if ( ! empty( $rows ) || ! empty( $flavors ) ) {
+                  echo '<div class="meta-grid">';
+                  foreach ( $rows as $lbl => $val ) {
+                      echo '<div class="meta-row"><div class="meta-label">'.esc_html($lbl).':</div><div class="meta-value">'.esc_html($val).'</div></div>';
+                  }
+                  if ( ! empty( $flavors ) ) {
+                      ksort( $flavors, SORT_NUMERIC );
+                      $ord = array(1=>'First',2=>'Second',3=>'Third',4=>'Fourth',5=>'Fifth',6=>'Sixth',7=>'Seventh',8=>'Eighth',9=>'Ninth',10=>'Tenth');
+                      foreach ( $flavors as $k => $val ) {
+                          $lbl = $ord[$k] ?? ( sprintf('%sth',(int)$k) );
+                          echo '<div class="meta-row"><div class="meta-label">'.esc_html($lbl.' Flavor').':</div><div class="meta-value">'.esc_html($val).'</div></div>';
+                      }
+                  }
+                  echo '</div>';
+              }
+          }
+        ?>
+      </td>
+
+      <td class="right"><?php echo esc_html( wc_format_decimal( $qty, 0 ) ); ?></td>
+
+      <?php if ( 'yes' === $s['show_price'] ) : 
+            $qty_safe   = max(1,(int)$qty);
+            $unit_sub   = $subtotal / $qty_safe;      // pre-discount
+            $unit_tot   = $total    / $qty_safe;      // after discount (pre-refund)
+            $diff_unit  = abs($unit_sub - $unit_tot) > 0.009;
+            $diff_line  = abs($subtotal - $total) > 0.009;
+
+            // Refunds for this item (excl tax by WC)
+            $line_refunded  = (float) $order->get_total_refunded_for_item( $item_id );
+            $line_remaining = $total - $line_refunded;
+            if ( $line_remaining < 0 ) $line_remaining = 0.0;
       ?>
-      <tr>
-        <td>
-          <div><strong><?php echo esc_html($name); ?></strong>
-          <?php if ( 'yes' === $s['show_sku'] && $sku ) : ?>
-            <small class="muted"> &nbsp;•&nbsp; <?php echo esc_html__('SKU','woocommerce-multiple-selection'); ?>: <?php echo esc_html($sku); ?></small>
+        <!-- Unit price -->
+        <td class="right">
+          <?php if ( $diff_unit ) : ?>
+            <span style="text-decoration:line-through; opacity:.6; margin-right:6px;">
+              <?php echo wp_kses_post( wc_price( $unit_sub, array('currency'=>$currency) ) ); ?>
+            </span>
           <?php endif; ?>
-          </div>
-          <?php echo $flavor_html; ?>
-            <?php
-            // Neat grid for non‑WMSP meta; render *each* flavor as its own row with ordinal labels.
-            $item_meta = $item->get_formatted_meta_data();
-            if ( ! empty( $item_meta ) ) {
-
-                $rows        = array();   // label => value
-                $flavors     = array();   // orderKey => value
-
-                foreach ( $item_meta as $meta ) {
-                    if ( '_custom_selection_data' === $meta->key ) continue; // skip our bundle blob
-
-                    $label = trim( preg_replace( '/\s*:\s*$/', '', wp_strip_all_tags( $meta->display_key, true ) ) );
-                    $value = trim( wp_strip_all_tags( $meta->display_value, true ) );
-                    if ( $value === '' ) continue;
-
-                    // Collect any key that includes the word "Flavor"
-                    if ( preg_match( '/flavor/i', $label ) ) {
-                        $orderKey = 999;
-                        if     ( preg_match( '/first/i',  $label ) ) $orderKey = 1;
-                        elseif ( preg_match( '/second/i', $label ) ) $orderKey = 2;
-                        elseif ( preg_match( '/third/i',  $label ) ) $orderKey = 3;
-                        elseif ( preg_match( '/fourth/i', $label ) ) $orderKey = 4;
-                        elseif ( preg_match( '/fifth/i',  $label ) ) $orderKey = 5;
-                        elseif ( preg_match( '/(\d+)/',   $label, $m ) ) $orderKey = (int) $m[1];
-                        $flavors[ $orderKey ] = $value;
-                        continue;
-                    }
-
-                    // Everything else shows as-is
-                    $rows[ $label ] = $value;
-                }
-
-                // Output in a tidy grid
-                if ( ! empty( $rows ) || ! empty( $flavors ) ) : ?>
-                    <div class="meta-grid">
-                        <?php foreach ( $rows as $lbl => $val ) : ?>
-                            <div class="meta-row">
-                                <div class="meta-label"><?php echo esc_html( $lbl ); ?>:</div>
-                                <div class="meta-value"><?php echo esc_html( $val ); ?></div>
-                            </div>
-                        <?php endforeach; ?>
-
-                        <?php
-                        if ( ! empty( $flavors ) ) :
-                            ksort( $flavors, SORT_NUMERIC );
-                            $ord = array(1=>'First',2=>'Second',3=>'Third',4=>'Fourth',5=>'Fifth',6=>'Sixth',7=>'Seventh',8=>'Eighth',9=>'Ninth',10=>'Tenth');
-                            foreach ( $flavors as $k => $val ) :
-                                $lbl = $ord[$k] ?? ( sprintf( '%sth', (int)$k ) );
-                        ?>
-                            <div class="meta-row">
-                                <div class="meta-label"><?php echo esc_html( $lbl . ' Flavor' ); ?>:</div>
-                                <div class="meta-value"><?php echo esc_html( $val ); ?></div>
-                            </div>
-                        <?php
-                            endforeach;
-                        endif;
-                        ?>
-                    </div>
-                <?php endif;
-            }
-            ?>
+          <?php echo wp_kses_post( wc_price( $unit_tot, array('currency'=>$currency) ) ); ?>
         </td>
-        <td class="right"><?php echo esc_html( wc_format_decimal($qty, 0) ); ?></td>
-        <?php if ( 'yes' === $s['show_price'] ) : ?>
-          <td class="right"><?php echo wp_kses_post( wc_price( $subtotal / max($qty,1), array('currency' => $order->get_currency()) ) ); ?></td>
-          <td class="right"><?php echo wp_kses_post( wc_price( $total, array('currency' => $order->get_currency()) ) ); ?></td>
-        <?php endif; ?>
-      </tr>
-      <?php endforeach; ?>
-    </tbody>
-  </table>
 
+        <!-- Row total (refund-aware) -->
+        <td class="right">
+          <?php if ( $line_refunded > 0.009 ) : ?>
+            <span style="text-decoration:line-through; opacity:.6; margin-right:6px;">
+              <?php echo wp_kses_post( wc_price( $total, array('currency'=>$currency) ) ); ?>
+            </span>
+            <strong><?php echo wp_kses_post( wc_price( $line_remaining, array('currency'=>$currency) ) ); ?></strong>
+            <div><small class="muted"><?php echo esc_html__( 'refunded', 'woocommerce-multiple-selection' ); ?> <?php echo '-' . wp_kses_post( wc_price( $line_refunded, array('currency'=>$currency) ) ); ?></small></div>
+          <?php else : ?>
+            <?php if ( $diff_line ) : ?>
+              <span style="text-decoration:line-through; opacity:.6; margin-right:6px;">
+                <?php echo wp_kses_post( wc_price( $subtotal, array('currency'=>$currency) ) ); ?>
+              </span>
+            <?php endif; ?>
+            <?php echo wp_kses_post( wc_price( $total, array('currency'=>$currency) ) ); ?>
+          <?php endif; ?>
+        </td>
+      <?php endif; ?>
+    </tr>
+    <?php endforeach; ?>
+  </tbody>
+</table>
+
+<!-- Totals -->
 <table class="table" style="margin-top:8px;">
   <tbody>
     <?php if ( 'yes' === $s['show_price'] ) : ?>
 
       <?php
-      // Subtotal (show original vs discounted)
-      $items_subtotal = 0.0; // sum of item->get_subtotal() before discounts
-      $items_total    = 0.0; // sum of item->get_total() after discounts
+      // Subtotal original vs discounted (sum of items)
+      $items_subtotal = 0.0; $items_total = 0.0;
       foreach ( $order->get_items() as $_it ) {
           $items_subtotal += (float) $_it->get_subtotal();
           $items_total    += (float) $_it->get_total();
@@ -506,23 +537,23 @@ small.muted { color:#666; }
         <td class="right">
           <?php if ( $subtotal_diff ) : ?>
             <span style="text-decoration:line-through; opacity:.6; margin-right:6px;">
-              <?php echo wp_kses_post( wc_price( $items_subtotal, array( 'currency' => $order->get_currency() ) ) ); ?>
+              <?php echo wp_kses_post( wc_price( $items_subtotal, array('currency'=>$currency) ) ); ?>
             </span>
           <?php endif; ?>
-          <?php echo wp_kses_post( wc_price( $items_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+          <?php echo wp_kses_post( wc_price( $items_total, array('currency'=>$currency) ) ); ?>
         </td>
       </tr>
 
-      <!-- Shipping (each method; shows "via {method title}") -->
+      <!-- Shipping (each method; "via {method}") -->
       <?php if ( 'yes' === $s['show_shipping'] ) : ?>
         <?php foreach ( $order->get_shipping_methods() as $ship_item ) :
           $ship_total = (float) $ship_item->get_total() + (float) $ship_item->get_total_tax();
-          $ship_name  = $ship_item->get_name(); // e.g., "UPS® Ground"
+          $ship_name  = $ship_item->get_name();
         ?>
           <tr>
             <th class="right" colspan="3"><?php esc_html_e('Shipping', 'woocommerce-multiple-selection'); ?></th>
             <td class="right">
-              <?php echo wp_kses_post( wc_price( $ship_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+              <?php echo wp_kses_post( wc_price( $ship_total, array('currency'=>$currency) ) ); ?>
               <?php if ( $ship_name ) : ?>
                 <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $ship_name ); ?></small></div>
               <?php endif; ?>
@@ -531,19 +562,19 @@ small.muted { color:#666; }
         <?php endforeach; ?>
       <?php endif; ?>
 
-      <!-- Cart discount with coupon codes -->
+      <!-- Cart discount + coupon codes -->
       <?php
       $discount_total = (float) $order->get_discount_total();
       if ( $discount_total > 0 ) :
           $codes = method_exists( $order, 'get_coupon_codes' )
               ? $order->get_coupon_codes()
-              : array_map( function( $i ){ return $i->get_code(); }, $order->get_items( 'coupon' ) );
-          $codes_str = ! empty( $codes ) ? implode( ', ', array_map( 'wc_format_coupon_code', $codes ) ) : '';
+              : array_map( function($i){ return $i->get_code(); }, $order->get_items('coupon') );
+          $codes_str = !empty($codes) ? implode(', ', array_map('wc_format_coupon_code', $codes)) : '';
       ?>
         <tr>
           <th class="right" colspan="3"><?php esc_html_e('Cart discount', 'woocommerce-multiple-selection'); ?></th>
           <td class="right">
-            -<?php echo wp_kses_post( wc_price( $discount_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+            -<?php echo wp_kses_post( wc_price( $discount_total, array('currency'=>$currency) ) ); ?>
             <?php if ( $codes_str ) : ?>
               <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $codes_str ); ?></small></div>
             <?php endif; ?>
@@ -551,15 +582,15 @@ small.muted { color:#666; }
         </tr>
       <?php endif; ?>
 
-      <!-- Fees (each fee; shows "via {fee name}") -->
+      <!-- Fees -->
       <?php foreach ( $order->get_fees() as $fee_item ) :
         $fee_total = (float) $fee_item->get_total() + (float) $fee_item->get_total_tax();
-        $fee_name  = $fee_item->get_name(); // e.g., "Signature Addon"
+        $fee_name  = $fee_item->get_name();
       ?>
         <tr>
           <th class="right" colspan="3"><?php esc_html_e('Fee', 'woocommerce-multiple-selection'); ?></th>
           <td class="right">
-            <?php echo wp_kses_post( wc_price( $fee_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+            <?php echo wp_kses_post( wc_price( $fee_total, array('currency'=>$currency) ) ); ?>
             <?php if ( $fee_name ) : ?>
               <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $fee_name ); ?></small></div>
             <?php endif; ?>
@@ -567,21 +598,21 @@ small.muted { color:#666; }
         </tr>
       <?php endforeach; ?>
 
-      <!-- Tax (toggle via settings) -->
+      <!-- Tax (optional) -->
       <?php if ( 'yes' === $s['show_tax'] && $order->get_total_tax() > 0 ) : ?>
         <tr>
           <th class="right" colspan="3"><?php esc_html_e('Tax', 'woocommerce-multiple-selection'); ?></th>
-          <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array( 'currency' => $order->get_currency() ) ) ); ?></td>
+          <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array('currency'=>$currency) ) ); ?></td>
         </tr>
       <?php endif; ?>
 
       <!-- Grand Total -->
       <tr>
         <th class="right" colspan="3"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array( 'currency' => $order->get_currency() ) ) ); ?></strong></td>
+        <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array('currency'=>$currency) ) ); ?></strong></td>
       </tr>
 
-      <!-- Refunded total (if any) -->
+      <!-- Refund & Net after refunds -->
       <?php
       $refunded_abs = (float) wc_round_tax_total( $order->get_total_refunded(), 2 );
       if ( $refunded_abs > 0 ) : ?>
@@ -591,17 +622,24 @@ small.muted { color:#666; }
             <div style="margin-top:4px;">
               <em style="opacity:.85;">
                 <?php esc_html_e('Refund', 'woocommerce-multiple-selection'); ?>
-                <?php echo ' -' . wp_kses_post( wc_price( $refunded_abs, array( 'currency' => $order->get_currency() ) ) ); ?>
+                <?php echo ' -' . wp_kses_post( wc_price( $refunded_abs, array('currency'=>$currency) ) ); ?>
               </em>
             </div>
           </td>
+        </tr>
+        <?php
+          $net_after_refunds = (float) $order->get_total() - $refunded_abs;
+          if ( $net_after_refunds < 0 ) $net_after_refunds = 0.0;
+        ?>
+        <tr>
+          <th class="right" colspan="3"><?php esc_html_e('Total after refunds', 'woocommerce-multiple-selection'); ?></th>
+          <td class="right"><strong><?php echo wp_kses_post( wc_price( $net_after_refunds, array('currency'=>$currency) ) ); ?></strong></td>
         </tr>
       <?php endif; ?>
 
     <?php endif; ?>
   </tbody>
 </table>
-
 
 
   <?php if ( $s['footer_note'] ) : ?>
