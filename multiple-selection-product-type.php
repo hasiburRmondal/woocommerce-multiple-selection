@@ -565,28 +565,35 @@ add_action( 'woocommerce_product_data_panels', function() {
 		});
 
 		// --- Bulk Add (Select2) ---
-		$('#bulk-flavor-select').select2({
+        // Helper: use selectWoo if present, else select2, else no-op
+			function initEnhancedSelect($el, opts) {
+			if ($.fn.selectWoo) return $el.selectWoo(opts);
+			if ($.fn.select2) return $el.select2(opts);
+			console.warn('SelectWoo/Select2 not found; skipping enhancement');
+			return $el;
+			}
+
+			initEnhancedSelect($('#bulk-flavor-select'), {
 			ajax: {
 				url: ajaxurl,
 				dataType: 'json',
 				delay: 250,
 				data: function (params) {
-					return {
-						action: 'search_pa_flavors_terms',
-						q: params.term,
-						taxonomy: $('#current_flavor_taxonomy').val(),
-						security: $('#ms_admin_terms_nonce').val()
-					};
+				return {
+					action: 'search_pa_flavors_terms',
+					q: params.term,
+					taxonomy: $('#current_flavor_taxonomy').val()
+				};
 				},
 				processResults: function (data) {
-					return { results: data.data };
+				return { results: data.data };
 				},
 				cache: true
 			},
 			minimumInputLength: 1,
 			placeholder: 'Search flavors...',
 			width: 'resolve'
-		});
+			});
 
 		$('#bulk-add-btn').on('click', function() {
 			$('#bulk-add-flavors').toggle();
@@ -629,6 +636,28 @@ add_action( 'woocommerce_product_data_panels', function() {
 	</script>
 	<?php
 } );
+
+// Ensure WooCommerce's SelectWoo is available on product edit screens
+add_action('admin_enqueue_scripts', function ($hook) {
+    if ($hook !== 'post.php' && $hook !== 'post-new.php') return;
+
+    // Safely detect current screen & post type
+    $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+    $is_product = false;
+
+    if ($screen && isset($screen->post_type)) {
+        $is_product = ($screen->post_type === 'product');
+    } elseif (isset($_GET['post'])) {
+        $pt = get_post_type(absint($_GET['post']));
+        $is_product = ($pt === 'product');
+    }
+
+    if ($is_product) {
+        // WooCommerce registers these; style handle is still 'select2'
+        wp_enqueue_script('selectWoo');
+        wp_enqueue_style('select2');
+    }
+});
 
 /**
  * Save panel data (taxonomy and custom data)
@@ -1826,3 +1855,5 @@ require_once __DIR__ . '/ms-flavor-stock-report.php';
 require_once __DIR__ . '/ms-flavor-sales-report.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-low-stock-alert.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-notify-requests-page.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-invoice.php';
+
