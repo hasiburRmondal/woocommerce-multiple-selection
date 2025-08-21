@@ -268,6 +268,18 @@ small.muted { color:#666; }
 }
 .flavors { color:#333; font-size:12px; margin-top:6px; }
 .flavors div { margin: 2px 0; }
+.meta-grid { margin-top:6px; font-size:12px; color:#222; }
+.meta-grid .meta-row {
+  display:grid;
+  grid-template-columns: 140px 1fr;
+  gap: 4px 12px;
+  padding: 2px 0;
+  border-bottom: 1px dotted #eee;
+}
+.meta-grid .meta-row:last-child { border-bottom: 0; }
+.meta-grid .meta-label { color:#666; }
+.meta-grid .meta-value { word-break: break-word; }
+
 </style>
 </head>
 <body>
@@ -404,13 +416,73 @@ small.muted { color:#666; }
           </div>
           <?php echo $flavor_html; ?>
           <?php
-            // Show non WMSP meta (regular product item meta)
+            // Tidy grid for non-WMSP meta; also merges First/Second/Third Flavor into a single "Flavors" row.
             $item_meta = $item->get_formatted_meta_data();
-            if ( !empty($item_meta) ) {
+            if ( ! empty( $item_meta ) ) {
+
+                $rows        = array();   // label => value
+                $flavors     = array();   // collect flavor values here
+                $has_qty     = false;
+                $has_nic     = false;
+
                 foreach ( $item_meta as $meta ) {
-                    if ( '_custom_selection_data' === $meta->key ) continue; // already shown
-                    echo '<div class="flavors"><small class="muted">'.esc_html($meta->display_key).':</small> '.wp_kses_post($meta->display_value).'</div>';
+                    // Skip our custom selection blob or hidden keys just in case
+                    if ( '_custom_selection_data' === $meta->key ) continue;
+
+                    $label = trim( preg_replace( '/\s*:\s*$/', '', wp_strip_all_tags( $meta->display_key, true ) ) );
+                    $value = trim( wp_strip_all_tags( $meta->display_value, true ) );
+
+                    if ( $value === '' ) continue;
+
+                    // Normalize some common labels
+                    $norm = strtolower( $label );
+
+                    // Collect flavors like "First Flavor", "Second Flavor", "Third Flavor", etc.
+                    if ( preg_match( '/flavor/i', $label ) ) {
+                        // Try to order by any leading ordinal/number
+                        $orderKey = 999;
+                        if ( preg_match( '/first/i', $label ) )   $orderKey = 1;
+                        elseif ( preg_match( '/second/i', $label ) ) $orderKey = 2;
+                        elseif ( preg_match( '/third/i', $label ) )  $orderKey = 3;
+                        elseif ( preg_match( '/fourth/i', $label ) ) $orderKey = 4;
+                        elseif ( preg_match( '/fifth/i', $label ) )  $orderKey = 5;
+                        elseif ( preg_match( '/(\d+)/', $label, $m ) ) $orderKey = intval( $m[1] );
+                        $flavors[ $orderKey ] = $value;
+                        continue;
+                    }
+
+                    if ( false !== strpos( $norm, 'nic' ) && false !== strpos( $norm, 'level' ) ) {
+                        $rows['Nic Level'] = $value;
+                        $has_nic = true;
+                        continue;
+                    }
+
+                    if ( 'quantity' === $norm ) {
+                        $rows['Quantity'] = $value;
+                        $has_qty = true;
+                        continue;
+                    }
+
+                    // Fallback: include other public metas
+                    $rows[ $label ] = $value;
                 }
+
+                // Merge flavors row if we collected any
+                if ( ! empty( $flavors ) ) {
+                    ksort( $flavors, SORT_NUMERIC );
+                    $rows['Flavors'] = implode( ', ', array_values( $flavors ) );
+                }
+
+                if ( ! empty( $rows ) ) : ?>
+                    <div class="meta-grid">
+                        <?php foreach ( $rows as $lbl => $val ) : ?>
+                            <div class="meta-row">
+                                <div class="meta-label"><?php echo esc_html( $lbl ); ?>:</div>
+                                <div class="meta-value"><?php echo esc_html( $val ); ?></div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif;
             }
           ?>
         </td>
@@ -424,32 +496,74 @@ small.muted { color:#666; }
     </tbody>
   </table>
 
-  <table class="table" style="margin-top:8px;">
-    <tbody>
-      <?php if ( 'yes' === $s['show_price'] ) : ?>
+<table class="table" style="margin-top:8px;">
+<tbody>
+    <?php if ( 'yes' === $s['show_price'] ) : ?>
+    <!-- Subtotal -->
+    <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Subtotal', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right"><?php echo wp_kses_post( wc_price( $order->get_subtotal(), array('currency'=>$order->get_currency()) ) ); ?></td>
+    </tr>
+
+    <!-- Shipping (each method; shows "via {method title}") -->
+    <?php if ( 'yes' === $s['show_shipping'] ) : ?>
+        <?php foreach ( $order->get_shipping_methods() as $ship_item_id => $ship_item ) :
+        $ship_total = (float) $ship_item->get_total() + (float) $ship_item->get_total_tax();
+        $ship_name  = $ship_item->get_name(); // e.g., "UPS® Ground"
+        ?>
         <tr>
-          <th class="right" colspan="3"><?php esc_html_e('Subtotal', 'woocommerce-multiple-selection'); ?></th>
-          <td class="right"><?php echo wp_kses_post( wc_price( $order->get_subtotal(), array('currency'=>$order->get_currency()) ) ); ?></td>
-        </tr>
-        <?php if ( 'yes' === $s['show_tax'] && $order->get_total_tax() > 0 ) : ?>
-          <tr>
-            <th class="right" colspan="3"><?php esc_html_e('Tax', 'woocommerce-multiple-selection'); ?></th>
-            <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array('currency'=>$order->get_currency()) ) ); ?></td>
-          </tr>
-        <?php endif; ?>
-        <?php if ( 'yes' === $s['show_shipping'] ) : ?>
-          <tr>
             <th class="right" colspan="3"><?php esc_html_e('Shipping', 'woocommerce-multiple-selection'); ?></th>
-            <td class="right"><?php echo wp_kses_post( wc_price( $order->get_shipping_total() + $order->get_shipping_tax(), array('currency'=>$order->get_currency()) ) ); ?></td>
-          </tr>
-        <?php endif; ?>
-        <tr>
-          <th class="right" colspan="3"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
-          <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array('currency'=>$order->get_currency()) ) ); ?></strong></td>
+            <td class="right">
+            <?php echo wp_kses_post( wc_price( $ship_total, array('currency'=>$order->get_currency()) ) ); ?>
+            <?php if ( $ship_name ) : ?>
+                <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $ship_name ); ?></small></div>
+            <?php endif; ?>
+            </td>
         </tr>
-      <?php endif; ?>
-    </tbody>
-  </table>
+        <?php endforeach; ?>
+    <?php endif; ?>
+
+    <!-- Cart discount (negative row if any coupons/discounts applied) -->
+    <?php if ( $order->get_discount_total() > 0 ) : ?>
+        <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Cart discount', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right">-<?php echo wp_kses_post( wc_price( $order->get_discount_total(), array('currency'=>$order->get_currency()) ) ); ?></td>
+        </tr>
+    <?php endif; ?>
+
+    <!-- Fees (each fee; shows "via {fee name}") -->
+    <?php foreach ( $order->get_fees() as $fee_id => $fee_item ) :
+        $fee_total = (float) $fee_item->get_total() + (float) $fee_item->get_total_tax();
+        $fee_name  = $fee_item->get_name(); // e.g., "Signature Addon"
+    ?>
+        <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Fee', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right">
+            <?php echo wp_kses_post( wc_price( $fee_total, array('currency'=>$order->get_currency()) ) ); ?>
+            <?php if ( $fee_name ) : ?>
+            <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $fee_name ); ?></small></div>
+            <?php endif; ?>
+        </td>
+        </tr>
+    <?php endforeach; ?>
+
+    <!-- Tax (optional toggle already in settings) -->
+    <?php if ( 'yes' === $s['show_tax'] && $order->get_total_tax() > 0 ) : ?>
+        <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Tax', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array('currency'=>$order->get_currency()) ) ); ?></td>
+        </tr>
+    <?php endif; ?>
+
+    <!-- Order Total -->
+    <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array('currency'=>$order->get_currency()) ) ); ?></strong></td>
+    </tr>
+    <?php endif; ?>
+</tbody>
+</table>
+
 
   <?php if ( $s['footer_note'] ) : ?>
     <div class="footer">
@@ -494,3 +608,72 @@ add_action('admin_enqueue_scripts', function($hook){
         wp_enqueue_media();
     }
 });
+
+/**
+ * Add "Download Invoice" button on the single Order edit screen
+ * – shows in two places:
+ *   1) A side metabox
+ *   2) Under the Order data header
+ */
+
+// 1) Side metabox button
+add_action('add_meta_boxes', function () {
+    add_meta_box(
+        'ms_invoice_download_box',
+        __('WMSP Invoice', 'woocommerce-multiple-selection'),
+        function () {
+            if ( ! current_user_can('manage_woocommerce') ) {
+                echo '<p>'.esc_html__('You do not have permission.', 'woocommerce-multiple-selection').'</p>';
+                return;
+            }
+            global $post;
+            if ( ! $post ) return;
+
+            $order_id = (int) $post->ID;
+            $url = wp_nonce_url(
+                add_query_arg(
+                    array(
+                        'action'   => 'ms_print_invoice',
+                        'order_id' => $order_id,
+                    ),
+                    admin_url('admin-post.php')
+                ),
+                'ms_print_invoice',
+                'ms_print_invoice_nonce'
+            );
+
+            echo '<a href="'.esc_url($url).'" target="_blank" class="button button-primary button-large" style="width:100%;text-align:center;">'
+                   . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+                 '</a>';
+            echo '<p class="description" style="margin-top:8px;">'
+                   . esc_html__('Opens a printable invoice. Use your browser’s “Save as PDF”.', 'woocommerce-multiple-selection')
+                 . '</p>';
+        },
+        'shop_order',
+        'side',
+        'high'
+    );
+});
+
+// 2) Inline button under the order header (nice, visible)
+add_action('woocommerce_admin_order_data_after_order_details', function ( $order ) {
+    if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
+
+    $url = wp_nonce_url(
+        add_query_arg(
+            array(
+                'action'   => 'ms_print_invoice',
+                'order_id' => $order->get_id(),
+            ),
+            admin_url('admin-post.php')
+        ),
+        'ms_print_invoice',
+        'ms_print_invoice_nonce'
+    );
+
+    echo '<p style="margin:10px 0 0;">
+            <a href="'.esc_url($url).'" target="_blank" class="button button-primary">'
+              . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+            '</a>
+          </p>';
+}, 10, 1);
