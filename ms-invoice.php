@@ -705,28 +705,28 @@ function ms_invoice_btn_url( $order_id ) {
 /**
  * 1) TOP-RIGHT header button (uses absolute positioning inside Woo's order data container)
  */
-add_action( 'woocommerce_admin_order_data_after_order_details', function( $order ) {
-    if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
+// add_action( 'woocommerce_admin_order_data_after_order_details', function( $order ) {
+//     if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
 
-    $url = ms_invoice_btn_url( $order->get_id() );
+//     $url = ms_invoice_btn_url( $order->get_id() );
 
-    echo '<div class="ms-invoice-top-btn-wrap">
-            <a href="'.esc_url($url).'" target="_blank" class="button button-primary ms-invoice-top-btn">'
-                . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
-            '</a>
-          </div>';
+//     echo '<div class="ms-invoice-top-btn-wrap">
+//             <a href="'.esc_url($url).'" target="_blank" class="button button-primary ms-invoice-top-btn">'
+//                 . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+//             '</a>
+//           </div>';
 
-    // Scoped CSS: position the button where you drew the red box
-    echo '<style>
-        /* ensure we can absolutely position inside this container */
-        .woocommerce .order_data_column_container { position: relative; }
-        .ms-invoice-top-btn-wrap { position: absolute; right: 10px; top: -46px; z-index: 5; }
-        .ms-invoice-top-btn { line-height: 28px; height: 30px; padding: 0 12px; }
-        @media (max-width: 1100px){
-          .ms-invoice-top-btn-wrap { position: static; margin: 8px 0 0; }
-        }
-    </style>';
-}, 5 ); // priority 5 so it renders early and sits above the grid
+//     // Scoped CSS: position the button where you drew the red box
+//     echo '<style>
+//         /* ensure we can absolutely position inside this container */
+//         .woocommerce .order_data_column_container { position: relative; }
+//         .ms-invoice-top-btn-wrap { position: absolute; right: 10px; top: -46px; z-index: 5; }
+//         .ms-invoice-top-btn { line-height: 28px; height: 30px; padding: 0 12px; }
+//         @media (max-width: 1100px){
+//           .ms-invoice-top-btn-wrap { position: static; margin: 8px 0 0; }
+//         }
+//     </style>';
+// }, 5 ); // priority 5 so it renders early and sits above the grid
 
 /**
  * 2) Button under the Shipping column (bottom-right)
