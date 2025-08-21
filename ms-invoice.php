@@ -285,35 +285,35 @@ small.muted { color:#666; }
 <body>
 
 <div class="printbar">
-  <a href="#" class="button" onclick="window.print();return false;"><?php esc_html_e('Print / Save PDF', 'woocommerce-multiple-selection'); ?></a>
+  <!-- <a href="#" class="button" onclick="window.print();return false;"><?php //esc_html_e('Print / Save PDF', 'woocommerce-multiple-selection'); ?></a> -->
+<a href="#" class="button" onclick="downloadInvoice('<?php echo esc_js( $order->get_order_number() ); ?>');return false;">
+  <?php esc_html_e('Download Invoice', 'woocommerce-multiple-selection'); ?>
+</a>
+
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script>
 function downloadInvoice(orderNumber) {
-    const element = document.getElementById('invoice-box'); // Wrap your invoice content
-    const fileName = "Invoice #" + orderNumber + ".pdf";   // Dynamic filename
+  const element = document.getElementById('invoice-box');
+  const fileName = "Invoice #" + orderNumber + ".pdf";
 
-    html2pdf()
-        .from(element)
-        .set({
-            margin: 10,
-            filename: fileName,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        })
-        .save();
+  html2pdf()
+    .from(element)
+    .set({
+      margin: 10,
+      filename: fileName,
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+    })
+    .save();
 }
 </script>
 
-<!-- Example button inside your order page -->
-<button onclick="downloadInvoice('<?php echo esc_js( $order->get_order_number() ); ?>')">
-    Download Invoice
-</button>
 
 
-<div class="invoice">
+<div id="invoice-box" class="invoice">
   <div class="header">
     <div class="brand">
       <?php if ($s['logo_url']) : ?>
