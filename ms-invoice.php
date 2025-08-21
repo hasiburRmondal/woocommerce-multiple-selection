@@ -300,7 +300,7 @@ small.muted { color:#666; }
     <div class="meta">
       <h1><?php printf( esc_html__('Invoice #%d', 'woocommerce-multiple-selection'), $order->get_id() ); ?></h1>
       <div><small class="muted"><?php esc_html_e('Order Date:', 'woocommerce-multiple-selection'); ?></small> <?php echo esc_html( $order->get_date_created() ? $order->get_date_created()->date_i18n( get_option('date_format').' '.get_option('time_format') ) : '' ); ?></div>
-      <div><small class="muted"><?php esc_html_e('Status:', 'woocommerce-multiple-selection'); ?></small> <span class="badge"><?php echo esc_html( wc_get_order_status_name( $order->get_status() ) ); ?></span></div>
+      <!-- <div><small class="muted"><?php //esc_html_e('Status:', 'woocommerce-multiple-selection'); ?></small> <span class="badge"><?php //echo esc_html( wc_get_order_status_name( $order->get_status() ) ); ?></span></div> -->
       <?php if ( 'yes' === $s['show_payment_method'] ) : ?>
         <div><small class="muted"><?php esc_html_e('Payment Method:', 'woocommerce-multiple-selection'); ?></small> <?php echo esc_html( $order->get_payment_method_title() ); ?></div>
       <?php endif; ?>
@@ -488,90 +488,120 @@ small.muted { color:#666; }
   </table>
 
 <table class="table" style="margin-top:8px;">
-<tbody>
+  <tbody>
     <?php if ( 'yes' === $s['show_price'] ) : ?>
-    <!-- Subtotal -->
-    <tr>
-        <th class="right" colspan="3"><?php esc_html_e('Subtotal', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right"><?php echo wp_kses_post( wc_price( $order->get_subtotal(), array('currency'=>$order->get_currency()) ) ); ?></td>
-    </tr>
 
-    <!-- Shipping (each method; shows "via {method title}") -->
-    <?php if ( 'yes' === $s['show_shipping'] ) : ?>
-        <?php foreach ( $order->get_shipping_methods() as $ship_item_id => $ship_item ) :
-        $ship_total = (float) $ship_item->get_total() + (float) $ship_item->get_total_tax();
-        $ship_name  = $ship_item->get_name(); // e.g., "UPS® Ground"
+      <?php
+      // Subtotal (show original vs discounted)
+      $items_subtotal = 0.0; // sum of item->get_subtotal() before discounts
+      $items_total    = 0.0; // sum of item->get_total() after discounts
+      foreach ( $order->get_items() as $_it ) {
+          $items_subtotal += (float) $_it->get_subtotal();
+          $items_total    += (float) $_it->get_total();
+      }
+      $subtotal_diff = abs( $items_subtotal - $items_total ) > 0.009;
+      ?>
+      <tr>
+        <th class="right" colspan="3"><?php esc_html_e('Subtotal', 'woocommerce-multiple-selection'); ?></th>
+        <td class="right">
+          <?php if ( $subtotal_diff ) : ?>
+            <span style="text-decoration:line-through; opacity:.6; margin-right:6px;">
+              <?php echo wp_kses_post( wc_price( $items_subtotal, array( 'currency' => $order->get_currency() ) ) ); ?>
+            </span>
+          <?php endif; ?>
+          <?php echo wp_kses_post( wc_price( $items_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+        </td>
+      </tr>
+
+      <!-- Shipping (each method; shows "via {method title}") -->
+      <?php if ( 'yes' === $s['show_shipping'] ) : ?>
+        <?php foreach ( $order->get_shipping_methods() as $ship_item ) :
+          $ship_total = (float) $ship_item->get_total() + (float) $ship_item->get_total_tax();
+          $ship_name  = $ship_item->get_name(); // e.g., "UPS® Ground"
         ?>
-        <tr>
+          <tr>
             <th class="right" colspan="3"><?php esc_html_e('Shipping', 'woocommerce-multiple-selection'); ?></th>
             <td class="right">
-            <?php echo wp_kses_post( wc_price( $ship_total, array('currency'=>$order->get_currency()) ) ); ?>
-            <?php if ( $ship_name ) : ?>
+              <?php echo wp_kses_post( wc_price( $ship_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+              <?php if ( $ship_name ) : ?>
                 <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $ship_name ); ?></small></div>
-            <?php endif; ?>
+              <?php endif; ?>
             </td>
-        </tr>
+          </tr>
         <?php endforeach; ?>
-    <?php endif; ?>
+      <?php endif; ?>
 
-    <!-- Cart discount with coupon codes -->
-    <?php
-    $discount_total = (float) $order->get_discount_total();
-    if ( $discount_total > 0 ) :
-        // Get coupon codes (works in modern WC). Fallback to items if needed.
-        $codes = method_exists( $order, 'get_coupon_codes' )
-            ? $order->get_coupon_codes()
-            : array_map(
-                function($i){ return $i->get_code(); },
-                $order->get_items( 'coupon' )
-            );
-        // Pretty printable codes
-        $codes_str = !empty($codes) ? implode(', ', array_map('wc_format_coupon_code', $codes)) : '';
-    ?>
-    <tr>
-        <th class="right" colspan="3"><?php esc_html_e('Cart discount', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right">
-        -<?php echo wp_kses_post( wc_price( $discount_total, array('currency'=>$order->get_currency()) ) ); ?>
-        <?php if ( $codes_str ) : ?>
-            <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $codes_str ); ?></small></div>
-        <?php endif; ?>
-        </td>
-    </tr>
-    <?php endif; ?>
+      <!-- Cart discount with coupon codes -->
+      <?php
+      $discount_total = (float) $order->get_discount_total();
+      if ( $discount_total > 0 ) :
+          $codes = method_exists( $order, 'get_coupon_codes' )
+              ? $order->get_coupon_codes()
+              : array_map( function( $i ){ return $i->get_code(); }, $order->get_items( 'coupon' ) );
+          $codes_str = ! empty( $codes ) ? implode( ', ', array_map( 'wc_format_coupon_code', $codes ) ) : '';
+      ?>
+        <tr>
+          <th class="right" colspan="3"><?php esc_html_e('Cart discount', 'woocommerce-multiple-selection'); ?></th>
+          <td class="right">
+            -<?php echo wp_kses_post( wc_price( $discount_total, array( 'currency' => $order->get_currency() ) ) ); ?>
+            <?php if ( $codes_str ) : ?>
+              <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $codes_str ); ?></small></div>
+            <?php endif; ?>
+          </td>
+        </tr>
+      <?php endif; ?>
 
-
-    <!-- Fees (each fee; shows "via {fee name}") -->
-    <?php foreach ( $order->get_fees() as $fee_id => $fee_item ) :
+      <!-- Fees (each fee; shows "via {fee name}") -->
+      <?php foreach ( $order->get_fees() as $fee_item ) :
         $fee_total = (float) $fee_item->get_total() + (float) $fee_item->get_total_tax();
         $fee_name  = $fee_item->get_name(); // e.g., "Signature Addon"
-    ?>
+      ?>
         <tr>
-        <th class="right" colspan="3"><?php esc_html_e('Fee', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right">
-            <?php echo wp_kses_post( wc_price( $fee_total, array('currency'=>$order->get_currency()) ) ); ?>
+          <th class="right" colspan="3"><?php esc_html_e('Fee', 'woocommerce-multiple-selection'); ?></th>
+          <td class="right">
+            <?php echo wp_kses_post( wc_price( $fee_total, array( 'currency' => $order->get_currency() ) ) ); ?>
             <?php if ( $fee_name ) : ?>
-            <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $fee_name ); ?></small></div>
+              <div><small class="muted"><?php echo esc_html__( 'via', 'woocommerce-multiple-selection' ); ?> <?php echo esc_html( $fee_name ); ?></small></div>
             <?php endif; ?>
-        </td>
+          </td>
         </tr>
-    <?php endforeach; ?>
+      <?php endforeach; ?>
 
-    <!-- Tax (optional toggle already in settings) -->
-    <?php if ( 'yes' === $s['show_tax'] && $order->get_total_tax() > 0 ) : ?>
+      <!-- Tax (toggle via settings) -->
+      <?php if ( 'yes' === $s['show_tax'] && $order->get_total_tax() > 0 ) : ?>
         <tr>
-        <th class="right" colspan="3"><?php esc_html_e('Tax', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array('currency'=>$order->get_currency()) ) ); ?></td>
+          <th class="right" colspan="3"><?php esc_html_e('Tax', 'woocommerce-multiple-selection'); ?></th>
+          <td class="right"><?php echo wp_kses_post( wc_price( $order->get_total_tax(), array( 'currency' => $order->get_currency() ) ) ); ?></td>
         </tr>
-    <?php endif; ?>
+      <?php endif; ?>
 
-    <!-- Order Total -->
-    <tr>
+      <!-- Grand Total -->
+      <tr>
         <th class="right" colspan="3"><?php esc_html_e('Total', 'woocommerce-multiple-selection'); ?></th>
-        <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array('currency'=>$order->get_currency()) ) ); ?></strong></td>
-    </tr>
+        <td class="right"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), array( 'currency' => $order->get_currency() ) ) ); ?></strong></td>
+      </tr>
+
+      <!-- Refunded total (if any) -->
+      <?php
+      $refunded_abs = (float) wc_round_tax_total( $order->get_total_refunded(), 2 );
+      if ( $refunded_abs > 0 ) : ?>
+        <tr>
+          <th class="right" colspan="3"></th>
+          <td class="right">
+            <div style="margin-top:4px;">
+              <em style="opacity:.85;">
+                <?php esc_html_e('Refund', 'woocommerce-multiple-selection'); ?>
+                <?php echo ' -' . wp_kses_post( wc_price( $refunded_abs, array( 'currency' => $order->get_currency() ) ) ); ?>
+              </em>
+            </div>
+          </td>
+        </tr>
+      <?php endif; ?>
+
     <?php endif; ?>
-</tbody>
+  </tbody>
 </table>
+
 
 
   <?php if ( $s['footer_note'] ) : ?>
