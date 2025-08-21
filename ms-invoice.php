@@ -665,24 +665,80 @@ add_action('add_meta_boxes', function () {
 });
 
 // 2) Inline button under the order header (nice, visible)
-add_action('woocommerce_admin_order_data_after_order_details', function ( $order ) {
-    if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
+// add_action('woocommerce_admin_order_data_after_order_details', function ( $order ) {
+//     if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
 
-    $url = wp_nonce_url(
+//     $url = wp_nonce_url(
+//         add_query_arg(
+//             array(
+//                 'action'   => 'ms_print_invoice',
+//                 'order_id' => $order->get_id(),
+//             ),
+//             admin_url('admin-post.php')
+//         ),
+//         'ms_print_invoice',
+//         'ms_print_invoice_nonce'
+//     );
+
+//     echo '<p style="margin:10px 0 0;">
+//             <a href="'.esc_url($url).'" target="_blank" class="button button-primary">'
+//               . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+//             '</a>
+//           </p>';
+// }, 10, 1);
+/**
+ * Inline "Download Invoice" buttons on the Edit Order screen
+ * - top-right of the header area
+ * - under the Shipping address column
+ */
+function ms_invoice_btn_url( $order_id ) {
+    return wp_nonce_url(
         add_query_arg(
-            array(
-                'action'   => 'ms_print_invoice',
-                'order_id' => $order->get_id(),
-            ),
-            admin_url('admin-post.php')
+            array( 'action' => 'ms_print_invoice', 'order_id' => (int) $order_id ),
+            admin_url( 'admin-post.php' )
         ),
         'ms_print_invoice',
         'ms_print_invoice_nonce'
     );
+}
 
-    echo '<p style="margin:10px 0 0;">
-            <a href="'.esc_url($url).'" target="_blank" class="button button-primary">'
-              . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+/**
+ * 1) TOP-RIGHT header button (uses absolute positioning inside Woo's order data container)
+ */
+add_action( 'woocommerce_admin_order_data_after_order_details', function( $order ) {
+    if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
+
+    $url = ms_invoice_btn_url( $order->get_id() );
+
+    echo '<div class="ms-invoice-top-btn-wrap">
+            <a href="'.esc_url($url).'" target="_blank" class="button button-primary ms-invoice-top-btn">'
+                . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
+            '</a>
+          </div>';
+
+    // Scoped CSS: position the button where you drew the red box
+    echo '<style>
+        /* ensure we can absolutely position inside this container */
+        .woocommerce .order_data_column_container { position: relative; }
+        .ms-invoice-top-btn-wrap { position: absolute; right: 10px; top: -46px; z-index: 5; }
+        .ms-invoice-top-btn { line-height: 28px; height: 30px; padding: 0 12px; }
+        @media (max-width: 1100px){
+          .ms-invoice-top-btn-wrap { position: static; margin: 8px 0 0; }
+        }
+    </style>';
+}, 5 ); // priority 5 so it renders early and sits above the grid
+
+/**
+ * 2) Button under the Shipping column (bottom-right)
+ */
+add_action( 'woocommerce_admin_order_data_after_shipping_address', function( $order ) {
+    if ( ! $order || ! current_user_can('manage_woocommerce') ) return;
+
+    $url = ms_invoice_btn_url( $order->get_id() );
+
+    echo '<p class="ms-invoice-under-ship" style="margin-top:12px; text-align:right;">
+            <a href="'.esc_url($url).'" target="_blank" class="button">'
+                . esc_html__('Download Invoice', 'woocommerce-multiple-selection') .
             '</a>
           </p>';
-}, 10, 1);
+} );
