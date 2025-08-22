@@ -195,18 +195,12 @@ function ms_wms_import_export_page_cb() {
     <script>
     jQuery(function($){
         function initMSProductSearch($el){
-            if (!$el.length) return;
-            try {
-                if ($el.data('select2')) { $el.select2('destroy'); }
-                if ($el.data('selectWoo')) { $el.selectWoo('destroy'); }
-            } catch(e){}
-
             var fn = $.fn.selectWoo ? 'selectWoo' : ($.fn.select2 ? 'select2' : null);
             if (!fn) return;
 
             $el[fn]({
                 allowClear: true,
-                minimumInputLength: 0, // show results even with empty search
+                minimumInputLength: 0,
                 placeholder: $el.data('placeholder') || 'Search…',
                 ajax: {
                     url: ajaxurl,
@@ -216,17 +210,19 @@ function ms_wms_import_export_page_cb() {
                         return {
                             term: params.term || '',
                             action: 'ms_ie_search_products',
-                            security: '<?php echo esc_js( $ms_search_nonce ); ?>'
+                            security: '<?php echo esc_js( wp_create_nonce( "ms_ie_search_products" ) ); ?>'
                         };
                     },
-                    processResults: function(data){
-                        return { results: data || [] };
-                    },
-                    error: function(xhr){
-                        if (window.console) console.error('ms_ie_search_products error:', xhr && xhr.responseText);
-                    },
+                    processResults: function(data){ return { results: data || [] }; },
+                    error: function(xhr){ if (window.console) console.error('ms_ie_search_products error:', xhr && xhr.responseText); },
                     cache: true
                 }
+            });
+
+            // Nudge Select2 to fetch on open when the box is empty.
+            $el.on('select2:open select2-open', function() {
+                var $search = $('.select2-container--open .select2-search__field');
+                if ($search.length && !$search.val()) { $search.val(' ').trigger('input'); }
             });
         }
         initMSProductSearch($('#ms_export_product'));
@@ -237,7 +233,8 @@ function ms_wms_import_export_page_cb() {
 }
 
 /*------------------------------------------------------------------------------
- * AJAX: list Multiple Selection products (title or SKU). Works with empty term.
+ * AJAX: search ONLY Multiple Selection products (by title or SKU).
+ * Works with empty term (returns recent).
  *----------------------------------------------------------------------------*/
 add_action('wp_ajax_ms_ie_search_products', function(){
     if ( ! current_user_can('manage_woocommerce') ) wp_send_json_error('forbidden', 403);
@@ -247,50 +244,60 @@ add_action('wp_ajax_ms_ie_search_products', function(){
     $term = isset($_GET['term']) ? wc_clean( wp_unslash( $_GET['term'] ) ) : '';
     $like = '%' . $wpdb->esc_like( $term ) . '%';
 
-    // Product IDs by title/slug
-    $title_ids = $wpdb->get_col( $wpdb->prepare(
-        "SELECT p.ID
-         FROM {$wpdb->posts} p
-         WHERE p.post_type='product'
-           AND p.post_status IN('publish','draft','private')
-           AND (%s = '' OR p.post_title LIKE %s OR p.post_name LIKE %s)
-         ORDER BY p.post_date DESC
-         LIMIT 80",
-         $term, $like, $like
+    // Product type filter (taxonomy: product_type, term: multiple_selection)
+    $ids_title = $wpdb->get_col( $wpdb->prepare(
+        "SELECT DISTINCT p.ID
+           FROM {$wpdb->posts} p
+           INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+           INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+           INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
+          WHERE p.post_type = 'product'
+            AND p.post_status IN('publish','draft','private')
+            AND tt.taxonomy = 'product_type'
+            AND t.slug = 'multiple_selection'
+            AND (%s = '' OR p.post_title LIKE %s OR p.post_name LIKE %s)
+          ORDER BY p.post_date DESC
+          LIMIT 80",
+        $term, $like, $like
     ) );
 
-    // Product IDs by SKU
-    $sku_ids = $wpdb->get_col( $wpdb->prepare(
-        "SELECT pm.post_id
+    $ids_sku = $wpdb->get_col( $wpdb->prepare(
+        "SELECT DISTINCT pm.post_id
            FROM {$wpdb->postmeta} pm
            INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-         WHERE pm.meta_key = '_sku'
-           AND (%s = '' OR pm.meta_value LIKE %s)
-           AND p.post_type='product'
-           AND p.post_status IN('publish','draft','private')
-         LIMIT 80",
-         $term, $like
+           INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+           INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+           INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
+          WHERE pm.meta_key = '_sku'
+            AND (%s = '' OR pm.meta_value LIKE %s)
+            AND p.post_type = 'product'
+            AND p.post_status IN('publish','draft','private')
+            AND tt.taxonomy = 'product_type'
+            AND t.slug = 'multiple_selection'
+          LIMIT 80",
+        $term, $like
     ) );
 
-    $ids = array_unique( array_merge( (array)$title_ids, (array)$sku_ids ) );
+    $ids = array_unique( array_merge( (array)$ids_title, (array)$ids_sku ) );
     if ( ! $ids ) { wp_send_json( array() ); }
 
-    // Filter only Multiple Selection type (fallback-friendly)
     $results = array();
     foreach ( $ids as $pid ) {
         $product = wc_get_product( $pid );
         if ( ! $product ) continue;
-        // If the product is actually Multiple Selection, allow it
-        if ( method_exists($product, 'get_type') && $product->get_type() === 'multiple_selection' ) {
-            $sku   = $product->get_sku();
-            $label = get_the_title($pid) . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
-            $results[] = array('id'=>$pid, 'text'=>$label);
-        }
+        // Safety: only include multiple_selection type
+        if ( method_exists($product, 'get_type') && $product->get_type() !== 'multiple_selection' ) continue;
+
+        $sku   = $product->get_sku();
+        $label = get_the_title($pid) . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
+        $results[] = array('id'=>$pid, 'text'=>$label);
     }
-    // If user typed nothing, show up to 30 newest
+
+    // With no search term, keep it short.
     if ( empty($term) && count($results) > 30 ) {
         $results = array_slice($results, 0, 30);
     }
+
     wp_send_json( $results );
 });
 
@@ -417,7 +424,7 @@ add_action( 'admin_post_ms_ms_import_csv', function () {
 
     if ( ! $taxonomy ) $taxonomy = ms_ie_get_or_create_attribute_taxonomy('Flavors');
 
-    // Ensure product type (term will be created if not exists)
+    // Ensure product type
     wp_set_object_terms( $product_id, 'multiple_selection', 'product_type', false );
 
     // Create/resolve terms
