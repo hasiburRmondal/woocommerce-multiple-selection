@@ -93,22 +93,28 @@ function ms_ie_get_or_create_term_slug( $taxonomy, $term_name ) {
  * EXPORT handler
  */
 add_action( 'admin_post_ms_ms_export_csv', function() {
-    if ( ! current_user_can( 'manage_woocommerce' ) ) wp_die( __( 'Forbidden', 'woocommerce' ) );
-    $nonce = isset($_POST['ms_ie_nonce']) ? $_POST['ms_ie_nonce'] : ( $_GET['ms_ie_nonce'] ?? '' );
-    if ( ! wp_verify_nonce( $nonce, 'ms_import_export_csv' ) ) wp_die( __( 'Bad nonce', 'woocommerce' ) );
+    if ( ! current_user_can( 'manage_woocommerce' ) ) {
+        wp_die( __( 'Forbidden', 'woocommerce' ) );
+    }
 
-    $product_id = absint( $_REQUEST['product_id'] ?? 0 );
-    if ( ! $product_id ) wp_die( __( 'Missing product', 'woocommerce' ) );
+    $product_id = absint( $_GET['product_id'] ?? 0 );
+    if ( ! $product_id ) {
+        wp_die( __( 'Missing product', 'woocommerce' ) );
+    }
 
-    $taxonomy     = get_post_meta( $product_id, '_custom_flavor_taxonomy', true );
-    $quantities   = get_post_meta( $product_id, '_custom_quantity_data', true );
-    $flavors      = get_post_meta( $product_id, '_custom_flavor_data', true );
-    $split_mode   = ( 'yes' === get_post_meta( $product_id, '_split_flavor_enabled', true ) ) ? 'yes' : 'no';
+    // Nonce check tied to product for extra safety
+    check_admin_referer( 'ms_ms_ie_export_' . $product_id );
+
+    // Prepare data...
+    $taxonomy   = get_post_meta( $product_id, '_custom_flavor_taxonomy', true );
+    $quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+    $flavors    = get_post_meta( $product_id, '_custom_flavor_data', true );
+    $split_mode = ( 'yes' === get_post_meta( $product_id, '_split_flavor_enabled', true ) ) ? 'yes' : 'no';
 
     if ( ! is_array( $quantities ) ) $quantities = array();
     if ( ! is_array( $flavors ) )    $flavors    = array();
 
-    // Resolve a human label for the taxonomy
+    // Resolve label for taxonomy (optional)
     $tax_label = $taxonomy;
     if ( $taxonomy && function_exists('wc_get_attribute_taxonomies') ) {
         $raw = str_replace('pa_', '', $taxonomy);
@@ -122,11 +128,13 @@ add_action( 'admin_post_ms_ms_export_csv', function() {
 
     $filename = 'wms-product-' . $product_id . '-config-' . date('Ymd-His') . '.csv';
 
+    nocache_headers();
     header( 'Content-Type: text/csv; charset=utf-8' );
     header( 'Content-Disposition: attachment; filename=' . $filename );
+
     $out = fopen( 'php://output', 'w' );
 
-    // SETTINGS
+    // SETTINGS row
     fputcsv( $out, array( 'SETTINGS', $tax_label ?: $taxonomy, $split_mode, '', '' ) );
 
     // QUANTITY rows
@@ -140,13 +148,12 @@ add_action( 'admin_post_ms_ms_export_csv', function() {
         ) );
     }
 
-    // FLAVOR rows (use term name if possible)
+    // FLAVOR rows
     $term_names = array();
     if ( $taxonomy ) {
         $terms = get_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => false ) );
         foreach ( (array) $terms as $t ) $term_names[ $t->slug ] = $t->name;
     }
-
     foreach ( $flavors as $f ) {
         $slug = $f['flavor'] ?? '';
         $name = $term_names[ $slug ] ?? $slug;
@@ -162,6 +169,7 @@ add_action( 'admin_post_ms_ms_export_csv', function() {
     fclose( $out );
     exit;
 } );
+
 
 /**
  * IMPORT handler

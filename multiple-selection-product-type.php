@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.4.2
+ * Version: 2.4.3
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -400,18 +400,27 @@ add_action( 'woocommerce_product_data_panels', function() {
 	$admin_terms_nonce = wp_create_nonce( 'ms_admin_terms_nonce' );
 
 	// Add just after opening the panel or right below Flavor Attribute select.
-	$import_export_nonce = wp_create_nonce('ms_import_export_csv');
-	$product_id_for_ie   = $post->ID;
+	// $import_export_nonce = wp_create_nonce('ms_import_export_csv');
+	// $product_id_for_ie   = $post->ID;
 	?>
 	<div id="custom_variations_data" class="panel woocommerce_options_panel">
 		<div class="options_group">
 			<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-bottom:10px;">
-				<form method="post" action="<?php echo esc_url( admin_url('admin-post.php') ); ?>">
-					<input type="hidden" name="action" value="ms_ms_export_csv">
-					<input type="hidden" name="product_id" value="<?php echo esc_attr( $product_id_for_ie ); ?>">
-					<input type="hidden" name="ms_ie_nonce" value="<?php echo esc_attr( $import_export_nonce ); ?>">
-					<button type="submit" class="button"><?php esc_html_e('Export CSV', 'woocommerce'); ?></button>
-				</form>
+				<?php
+				$export_url = wp_nonce_url(
+					add_query_arg(
+						array(
+							'action'     => 'ms_ms_export_csv',
+							'product_id' => $post->ID,
+						),
+						admin_url('admin-post.php')
+					),
+					'ms_ms_ie_export_' . $post->ID
+				);
+				?>
+				<a href="<?php echo esc_url($export_url); ?>" class="button" target="_blank">
+					<?php esc_html_e('Export CSV', 'woocommerce'); ?>
+				</a>
 
 				<form method="post" action="<?php echo esc_url( admin_url('admin-post.php') ); ?>" enctype="multipart/form-data">
 					<input type="hidden" name="action" value="ms_ms_import_csv">
