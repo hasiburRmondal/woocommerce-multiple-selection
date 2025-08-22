@@ -5,6 +5,8 @@
  * - Export/Import handlers
  * - Custom product search (title or SKU) for Multiple Selection products
  * - Case-insensitive creation of attribute taxonomy and flavor terms
+ * - Export guard: only allow products of type `multiple_selection`
+ * - Import auto-sets product type to `multiple_selection`
  */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
@@ -90,6 +92,8 @@ function ms_wms_import_export_page_cb() {
                         esc_html_e('Please select a CSV file to upload.', 'woocommerce-multiple-selection'); break;
                     case 'open_file':
                         esc_html_e('Could not open the uploaded CSV file.', 'woocommerce-multiple-selection'); break;
+                    case 'not_ms_type':
+                        esc_html_e('Export is allowed only for products with the “Multiple Selection” type.', 'woocommerce-multiple-selection'); break;
                     default:
                         echo esc_html( $err_code );
                 }
@@ -216,26 +220,34 @@ add_action('wp_ajax_ms_ie_search_products', function(){
     check_ajax_referer('ms_ie_search_products', 'security');
 
     $term = isset($_GET['term']) ? wc_clean( wp_unslash( $_GET['term'] ) ) : '';
-    $term_like = '%' . ( $term ? like_escape( $term ) : '' ) . '%';
-
     $results = array();
     $ids     = array();
 
-    // 1) Find by SKU
     global $wpdb;
+
+    // 1) Find by SKU match
     if ( $term ) {
+        $like = '%' . $wpdb->esc_like( $term ) . '%';
         $sku_ids = $wpdb->get_col(
             $wpdb->prepare(
-                "SELECT post_id FROM {$wpdb->postmeta}
-                 WHERE meta_key = '_sku' AND meta_value LIKE %s
+                "SELECT pm.post_id
+                 FROM {$wpdb->postmeta} pm
+                 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+                 INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+                 INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+                 INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
+                 WHERE pm.meta_key = '_sku'
+                   AND pm.meta_value LIKE %s
+                   AND tt.taxonomy = 'product_type'
+                   AND t.slug = 'multiple_selection'
                  LIMIT 50",
-                 $term_like
+                 $like
             )
         );
         if ( $sku_ids ) $ids = array_merge( $ids, $sku_ids );
     }
 
-    // 2) Find by title (post search)
+    // 2) Find by title
     $args = array(
         'post_type'      => 'product',
         'post_status'    => array( 'publish', 'draft', 'private' ),
@@ -250,18 +262,19 @@ add_action('wp_ajax_ms_ie_search_products', function(){
         ),
         'fields'         => 'ids',
         'no_found_rows'  => true,
+        'suppress_filters' => true,
     );
     $q = new WP_Query( $args );
     if ( $q->posts ) $ids = array_merge( $ids, $q->posts );
 
-    // Unique IDs and format the labels
+    // Unique IDs and format labels
     $ids = array_values( array_unique( array_map( 'absint', $ids ) ) );
 
     foreach ( $ids as $pid ) {
         $product = wc_get_product( $pid );
-        if ( ! $product ) continue;
-        if ( 'multiple_selection' !== $product->get_type() ) continue; // hard check
-
+        if ( ! $product || 'multiple_selection' !== $product->get_type() ) {
+            continue;
+        }
         $title = get_the_title( $pid );
         $sku   = $product->get_sku();
         $label = $title . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
@@ -360,7 +373,7 @@ function ms_ie_redirect_url( $args = array() ) {
     return add_query_arg( $args, $base );
 }}
 /*-----------------------------------------------------------------------------
- * EXPORT handler
+ * EXPORT handler (guarded to multiple_selection type)
  *---------------------------------------------------------------------------*/
 add_action( 'admin_post_ms_ms_export_csv', function () {
     if ( ! current_user_can('manage_woocommerce') ) wp_die('Forbidden');
@@ -369,6 +382,13 @@ add_action( 'admin_post_ms_ms_export_csv', function () {
     $product_id = absint( $_REQUEST['product_id'] ?? 0 );
     if ( ! $product_id ) {
         wp_safe_redirect( ms_ie_redirect_url( array('msie_error' => 'missing_product') ) );
+        exit;
+    }
+
+    $product = wc_get_product( $product_id );
+    if ( ! $product || 'multiple_selection' !== $product->get_type() ) {
+        // block export for any non-WMSP product type
+        wp_safe_redirect( ms_ie_redirect_url( array('msie_error' => 'not_ms_type') ) );
         exit;
     }
 
@@ -432,7 +452,7 @@ add_action( 'admin_post_ms_ms_export_csv', function () {
 });
 
 /*-----------------------------------------------------------------------------
- * IMPORT handler
+ * IMPORT handler (auto-sets product type to multiple_selection)
  *---------------------------------------------------------------------------*/
 add_action( 'admin_post_ms_ms_import_csv', function () {
     if ( ! current_user_can('manage_woocommerce') ) wp_die('Forbidden');
@@ -498,6 +518,9 @@ add_action( 'admin_post_ms_ms_import_csv', function () {
         // default fallback if SETTINGS row omitted
         $taxonomy = ms_ie_get_or_create_attribute_taxonomy('Flavors');
     }
+
+    // Ensure the product is the correct type for this plugin
+    wp_set_object_terms( $product_id, 'multiple_selection', 'product_type', false );
 
     // Ensure terms exist (case-insensitive), swap __name→slug
     foreach ( $flavors as $i => $f ) {
