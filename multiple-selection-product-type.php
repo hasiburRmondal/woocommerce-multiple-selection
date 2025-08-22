@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.4.1
+ * Version: 2.4.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -40,13 +40,21 @@ function ms_wc_is_active() {
 	return class_exists( 'WooCommerce' );
 }
 
-add_action( 'admin_init', function() {
-	if ( ! ms_wc_is_active() ) {
-		add_action( 'admin_notices', function() {
-			echo '<div class="notice notice-error"><p><strong>WooCommerce Multiple Selection Product Type</strong> requires WooCommerce to be active.</p></div>';
-		} );
-	}
-} );
+add_action('admin_notices', function () {
+    if ( ! current_user_can('manage_woocommerce') ) return;
+
+    if ( ! ms_wc_is_active() ) {
+        echo '<div class="notice notice-error"><p><strong>WooCommerce Multiple Selection Product Type</strong> requires WooCommerce to be active.</p></div>';
+    }
+
+    if ( isset($_GET['msie']) && '1' === $_GET['msie'] ) {
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        if ( $screen && 'product' === $screen->post_type && in_array($screen->base, array('post','post-new'), true) ) {
+            echo '<div class="notice notice-success is-dismissible"><p>WMSP CSV imported successfully.</p></div>';
+        }
+    }
+});
+
 
 /**
  * ---------------------------------------------------------------------
@@ -390,9 +398,29 @@ add_action( 'woocommerce_product_data_panels', function() {
 		$saved_flavors = array();
 	}
 	$admin_terms_nonce = wp_create_nonce( 'ms_admin_terms_nonce' );
+
+	// Add just after opening the panel or right below Flavor Attribute select.
+	$import_export_nonce = wp_create_nonce('ms_import_export_csv');
+	$product_id_for_ie   = $post->ID;
 	?>
 	<div id="custom_variations_data" class="panel woocommerce_options_panel">
 		<div class="options_group">
+			<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-bottom:10px;">
+				<form method="post" action="<?php echo esc_url( admin_url('admin-post.php') ); ?>">
+					<input type="hidden" name="action" value="ms_ms_export_csv">
+					<input type="hidden" name="product_id" value="<?php echo esc_attr( $product_id_for_ie ); ?>">
+					<input type="hidden" name="ms_ie_nonce" value="<?php echo esc_attr( $import_export_nonce ); ?>">
+					<button type="submit" class="button"><?php esc_html_e('Export CSV', 'woocommerce'); ?></button>
+				</form>
+
+				<form method="post" action="<?php echo esc_url( admin_url('admin-post.php') ); ?>" enctype="multipart/form-data">
+					<input type="hidden" name="action" value="ms_ms_import_csv">
+					<input type="hidden" name="product_id" value="<?php echo esc_attr( $product_id_for_ie ); ?>">
+					<input type="hidden" name="ms_ie_nonce" value="<?php echo esc_attr( $import_export_nonce ); ?>">
+					<input type="file" name="ms_csv_file" accept=".csv" required>
+					<button type="submit" class="button button-primary"><?php esc_html_e('Import CSV', 'woocommerce'); ?></button>
+				</form>
+			</div>
 			<p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
 				<label for="custom_flavor_taxonomy"><?php esc_html_e( 'Flavor Attribute', 'woocommerce' ); ?></label>
 				<select id="custom_flavor_taxonomy" name="custom_flavor_taxonomy" style="min-width:180px;">
@@ -1856,4 +1884,6 @@ require_once __DIR__ . '/ms-flavor-sales-report.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-low-stock-alert.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-notify-requests-page.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-invoice.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-import-export.php';
+
 
