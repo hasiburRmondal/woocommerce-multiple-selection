@@ -3,6 +3,7 @@
  * WMSP Export / Import (CSV)
  * - Submenu page under WMSP Type
  * - Export/Import handlers
+ * - Custom product search (title or SKU) for Multiple Selection products
  * - Case-insensitive creation of attribute taxonomy and flavor terms
  */
 
@@ -114,8 +115,7 @@ function ms_wms_import_export_page_cb() {
                                class="wc-product-search"
                                name="product_id"
                                data-placeholder="<?php esc_attr_e('Search for a product…', 'woocommerce'); ?>"
-                               data-allow_clear="true"
-                               data-action="woocommerce_json_search_products_and_variations" />
+                               data-allow_clear="true" />
                     </p>
 
                     <p><button type="submit" class="button button-primary"><?php esc_html_e('Export CSV', 'woocommerce-multiple-selection'); ?></button></p>
@@ -138,8 +138,7 @@ function ms_wms_import_export_page_cb() {
                                class="wc-product-search"
                                name="product_id"
                                data-placeholder="<?php esc_attr_e('Search for a product…', 'woocommerce'); ?>"
-                               data-allow_clear="true"
-                               data-action="woocommerce_json_search_products_and_variations" />
+                               data-allow_clear="true" />
                     </p>
 
                     <p>
@@ -168,17 +167,17 @@ function ms_wms_import_export_page_cb() {
     </div>
 
     <?php
-    // Initialize the Woo product search on this custom page
-    $search_nonce = wp_create_nonce( 'search-products' );
+    // Initialize the product search using our custom AJAX endpoint
+    $ms_search_nonce = wp_create_nonce( 'ms_ie_search_products' );
     ?>
     <script>
     jQuery(function($){
         function initProductSearch($el){
             if (!$el.length || $el.data('select2')) return;
-            if (!$.fn.selectWoo && !$.fn.select2) return;
+            var fn = $.fn.selectWoo ? 'selectWoo' : ($.fn.select2 ? 'select2' : null);
+            if (!fn) return;
 
-            var selectFn = $.fn.selectWoo ? 'selectWoo' : 'select2';
-            $el[selectFn]({
+            $el[fn]({
                 allowClear: true,
                 minimumInputLength: 1,
                 placeholder: $el.data('placeholder') || 'Search for a product…',
@@ -188,15 +187,14 @@ function ms_wms_import_export_page_cb() {
                     delay: 250,
                     data: function(params){
                         return {
-                            term: params.term,
-                            action: 'woocommerce_json_search_products_and_variations',
-                            security: '<?php echo esc_js($search_nonce); ?>'
+                            term: params.term || '',
+                            action: 'ms_ie_search_products',       // custom endpoint
+                            security: '<?php echo esc_js($ms_search_nonce); ?>'
                         };
                     },
                     processResults: function(data){
-                        var results = [];
-                        $.each(data || {}, function(id, text){ results.push({ id:id, text:text }); });
-                        return { results: results };
+                        // data is [{id:..., text:...}, ...]
+                        return { results: data || [] };
                     },
                     cache: true
                 }
@@ -208,6 +206,71 @@ function ms_wms_import_export_page_cb() {
     </script>
     <?php
 }}
+/*-----------------------------------------------------------------------------
+ * Custom AJAX: search Multiple Selection products by title or SKU
+ *---------------------------------------------------------------------------*/
+add_action('wp_ajax_ms_ie_search_products', function(){
+    if ( ! current_user_can('manage_woocommerce') ) {
+        wp_send_json_error('forbidden', 403);
+    }
+    check_ajax_referer('ms_ie_search_products', 'security');
+
+    $term = isset($_GET['term']) ? wc_clean( wp_unslash( $_GET['term'] ) ) : '';
+    $term_like = '%' . ( $term ? like_escape( $term ) : '' ) . '%';
+
+    $results = array();
+    $ids     = array();
+
+    // 1) Find by SKU
+    global $wpdb;
+    if ( $term ) {
+        $sku_ids = $wpdb->get_col(
+            $wpdb->prepare(
+                "SELECT post_id FROM {$wpdb->postmeta}
+                 WHERE meta_key = '_sku' AND meta_value LIKE %s
+                 LIMIT 50",
+                 $term_like
+            )
+        );
+        if ( $sku_ids ) $ids = array_merge( $ids, $sku_ids );
+    }
+
+    // 2) Find by title (post search)
+    $args = array(
+        'post_type'      => 'product',
+        'post_status'    => array( 'publish', 'draft', 'private' ),
+        'posts_per_page' => 50,
+        's'              => $term,
+        'tax_query'      => array(
+            array(
+                'taxonomy' => 'product_type',
+                'field'    => 'slug',
+                'terms'    => array( 'multiple_selection' ),
+            )
+        ),
+        'fields'         => 'ids',
+        'no_found_rows'  => true,
+    );
+    $q = new WP_Query( $args );
+    if ( $q->posts ) $ids = array_merge( $ids, $q->posts );
+
+    // Unique IDs and format the labels
+    $ids = array_values( array_unique( array_map( 'absint', $ids ) ) );
+
+    foreach ( $ids as $pid ) {
+        $product = wc_get_product( $pid );
+        if ( ! $product ) continue;
+        if ( 'multiple_selection' !== $product->get_type() ) continue; // hard check
+
+        $title = get_the_title( $pid );
+        $sku   = $product->get_sku();
+        $label = $title . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
+        $results[] = array( 'id' => $pid, 'text' => $label );
+    }
+
+    wp_send_json( $results );
+});
+
 /*-----------------------------------------------------------------------------
  * Sample CSV download handler
  *---------------------------------------------------------------------------*/
