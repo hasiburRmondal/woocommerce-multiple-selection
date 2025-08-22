@@ -30,9 +30,8 @@ add_action('admin_enqueue_scripts', function () {
 });
 
 /*------------------------------------------------------------------------------
- * Sample CSV lines (single source of truth)
+ * Sample CSV
  *----------------------------------------------------------------------------*/
-if ( ! function_exists('ms_ie_sample_lines') ) {
 function ms_ie_sample_lines() {
     return array(
         'SETTINGS,E Juice Flavor,yes,,',
@@ -49,9 +48,10 @@ function ms_ie_sample_lines() {
         'FLAVOR,Watermelon Strawberry-18mg,WAST-1,-5,yes',
         'FLAVOR,Watermelon Strawberry-36mg,WAST-2,15,no',
     );
-}}
+}
+
 /*------------------------------------------------------------------------------
- * Helpers
+ * Small helpers
  *----------------------------------------------------------------------------*/
 function ms_ie_is_yes( $v ) { return in_array( strtolower( trim( (string) $v ) ), array('y','yes','true','1'), true ); }
 function ms_ie_f( $v ) { return is_string($v) ? trim( wp_unslash($v) ) : ''; }
@@ -59,7 +59,6 @@ function ms_ie_f( $v ) { return is_string($v) ? trim( wp_unslash($v) ) : ''; }
 function ms_ie_get_or_create_attribute_taxonomy( $label_or_slug ) {
     if ( ! function_exists('wc_get_attribute_taxonomies') ) return '';
     $target = strtolower( sanitize_text_field( $label_or_slug ) );
-
     foreach ( wc_get_attribute_taxonomies() as $t ) {
         if ( strtolower($t->attribute_label) === $target || strtolower($t->attribute_name) === sanitize_title($target) ) {
             return wc_attribute_taxonomy_name( $t->attribute_name );
@@ -107,7 +106,6 @@ function ms_ie_redirect_url( $args = array() ) {
 /*------------------------------------------------------------------------------
  * Page
  *----------------------------------------------------------------------------*/
-if ( ! function_exists('ms_wms_import_export_page_cb') ) {
 function ms_wms_import_export_page_cb() {
     if ( ! current_user_can('manage_woocommerce') ) return;
 
@@ -186,9 +184,9 @@ function ms_wms_import_export_page_cb() {
                 </form>
 
                 <details style="margin-top:12px;">
-                    <summary><?php esc_html_e('CSV Format (exact preset)', 'woocommerce-multiple-selection'); ?></summary>
+                    <summary><?php esc_html_e('CSV Format (exact preset)', 'woocommerce'); ?></summary>
                     <pre style="white-space:pre-wrap;background:#f6f7f7;border:1px solid #ccd0d4;padding:10px;border-radius:4px;"><?php echo esc_html($ms_sample_csv); ?></pre>
-                    <p><a class="button" href="<?php echo esc_url($sample_url); ?>"><?php esc_html_e('Download Sample CSV', 'woocommerce-multiple-selection'); ?></a></p>
+                    <p><a class="button" href="<?php echo esc_url($sample_url); ?>"><?php esc_html_e('Download Sample CSV', 'woocommerce'); ?></a></p>
                 </details>
             </div>
         </div>
@@ -198,7 +196,6 @@ function ms_wms_import_export_page_cb() {
     jQuery(function($){
         function initMSProductSearch($el){
             if (!$el.length) return;
-            // If some script already enhanced it, reset to avoid conflicting endpoints
             try {
                 if ($el.data('select2')) { $el.select2('destroy'); }
                 if ($el.data('selectWoo')) { $el.selectWoo('destroy'); }
@@ -209,12 +206,12 @@ function ms_wms_import_export_page_cb() {
 
             $el[fn]({
                 allowClear: true,
-                minimumInputLength: 1,
+                minimumInputLength: 0, // show results even with empty search
                 placeholder: $el.data('placeholder') || 'Search…',
                 ajax: {
                     url: ajaxurl,
                     dataType: 'json',
-                    delay: 250,
+                    delay: 200,
                     data: function(params){
                         return {
                             term: params.term || '',
@@ -225,6 +222,9 @@ function ms_wms_import_export_page_cb() {
                     processResults: function(data){
                         return { results: data || [] };
                     },
+                    error: function(xhr){
+                        if (window.console) console.error('ms_ie_search_products error:', xhr && xhr.responseText);
+                    },
                     cache: true
                 }
             });
@@ -234,65 +234,62 @@ function ms_wms_import_export_page_cb() {
     });
     </script>
     <?php
-}}
+}
+
 /*------------------------------------------------------------------------------
- * AJAX: search only Multiple Selection products (title or SKU)
+ * AJAX: list Multiple Selection products (title or SKU). Works with empty term.
  *----------------------------------------------------------------------------*/
 add_action('wp_ajax_ms_ie_search_products', function(){
     if ( ! current_user_can('manage_woocommerce') ) wp_send_json_error('forbidden', 403);
     check_ajax_referer('ms_ie_search_products', 'security');
 
-    $term = isset($_GET['term']) ? wc_clean( wp_unslash( $_GET['term'] ) ) : '';
-    $results = array();
-    $ids = array();
     global $wpdb;
+    $term = isset($_GET['term']) ? wc_clean( wp_unslash( $_GET['term'] ) ) : '';
+    $like = '%' . $wpdb->esc_like( $term ) . '%';
 
-    if ( $term ) {
-        $like = '%' . $wpdb->esc_like( $term ) . '%';
-        $sku_ids = $wpdb->get_col(
-            $wpdb->prepare(
-                "SELECT pm.post_id
-                 FROM {$wpdb->postmeta} pm
-                 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-                 INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
-                 INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
-                 INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
-                 WHERE pm.meta_key = '_sku'
-                   AND pm.meta_value LIKE %s
-                   AND tt.taxonomy = 'product_type'
-                   AND t.slug = 'multiple_selection'
-                 LIMIT 50",
-                $like
-            )
-        );
-        if ( $sku_ids ) $ids = array_merge( $ids, $sku_ids );
-    }
+    // Product IDs by title/slug
+    $title_ids = $wpdb->get_col( $wpdb->prepare(
+        "SELECT p.ID
+         FROM {$wpdb->posts} p
+         WHERE p.post_type='product'
+           AND p.post_status IN('publish','draft','private')
+           AND (%s = '' OR p.post_title LIKE %s OR p.post_name LIKE %s)
+         ORDER BY p.post_date DESC
+         LIMIT 80",
+         $term, $like, $like
+    ) );
 
-    $q = new WP_Query(array(
-        'post_type'      => 'product',
-        'post_status'    => array('publish','draft','private'),
-        'posts_per_page' => 50,
-        's'              => $term,
-        'tax_query'      => array(
-            array(
-                'taxonomy' => 'product_type',
-                'field'    => 'slug',
-                'terms'    => array('multiple_selection'),
-            )
-        ),
-        'fields'         => 'ids',
-        'no_found_rows'  => true,
-        'suppress_filters' => true,
-    ));
-    if ( $q->posts ) $ids = array_merge( $ids, $q->posts );
+    // Product IDs by SKU
+    $sku_ids = $wpdb->get_col( $wpdb->prepare(
+        "SELECT pm.post_id
+           FROM {$wpdb->postmeta} pm
+           INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+         WHERE pm.meta_key = '_sku'
+           AND (%s = '' OR pm.meta_value LIKE %s)
+           AND p.post_type='product'
+           AND p.post_status IN('publish','draft','private')
+         LIMIT 80",
+         $term, $like
+    ) );
 
-    $ids = array_values( array_unique( array_map( 'absint', $ids ) ) );
+    $ids = array_unique( array_merge( (array)$title_ids, (array)$sku_ids ) );
+    if ( ! $ids ) { wp_send_json( array() ); }
+
+    // Filter only Multiple Selection type (fallback-friendly)
+    $results = array();
     foreach ( $ids as $pid ) {
         $product = wc_get_product( $pid );
-        if ( ! $product || 'multiple_selection' !== $product->get_type() ) continue;
-        $sku   = $product->get_sku();
-        $label = get_the_title($pid) . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
-        $results[] = array('id'=>$pid, 'text'=>$label);
+        if ( ! $product ) continue;
+        // If the product is actually Multiple Selection, allow it
+        if ( method_exists($product, 'get_type') && $product->get_type() === 'multiple_selection' ) {
+            $sku   = $product->get_sku();
+            $label = get_the_title($pid) . ( $sku ? " ($sku)" : '' ) . " [#$pid]";
+            $results[] = array('id'=>$pid, 'text'=>$label);
+        }
+    }
+    // If user typed nothing, show up to 30 newest
+    if ( empty($term) && count($results) > 30 ) {
+        $results = array_slice($results, 0, 30);
     }
     wp_send_json( $results );
 });
@@ -399,9 +396,7 @@ add_action( 'admin_post_ms_ms_import_csv', function () {
         if ( 'settings' === $type ) {
             $label_or_slug = ms_ie_f($row[1] ?? '');
             $split         = ms_ie_is_yes($row[2] ?? '') ? 'yes' : 'no';
-            if ( $label_or_slug ) {
-                $taxonomy = ms_ie_get_or_create_attribute_taxonomy( $label_or_slug );
-            }
+            if ( $label_or_slug ) $taxonomy = ms_ie_get_or_create_attribute_taxonomy( $label_or_slug );
         } elseif ( 'quantity' === $type ) {
             $quantities[] = array(
                 'title'    => ms_ie_f($row[1] ?? ''),
@@ -420,28 +415,24 @@ add_action( 'admin_post_ms_ms_import_csv', function () {
     }
     fclose($fp);
 
-    if ( ! $taxonomy ) {
-        $taxonomy = ms_ie_get_or_create_attribute_taxonomy('Flavors');
-    }
+    if ( ! $taxonomy ) $taxonomy = ms_ie_get_or_create_attribute_taxonomy('Flavors');
 
-    // Ensure product type
+    // Ensure product type (term will be created if not exists)
     wp_set_object_terms( $product_id, 'multiple_selection', 'product_type', false );
 
-    // Ensure terms exist & swap to slug
+    // Create/resolve terms
     foreach ( $flavors as $i => $f ) {
         $slug = ms_ie_get_or_create_term_slug( $taxonomy, $f['__name'] );
         $flavors[$i]['flavor'] = $slug;
         unset($flavors[$i]['__name']);
     }
 
-    // Save
     update_post_meta( $product_id, '_custom_flavor_taxonomy', $taxonomy );
     update_post_meta( $product_id, '_custom_quantity_data', $quantities );
     update_post_meta( $product_id, '_custom_flavor_data', $flavors );
     if ( 'yes' === $split ) update_post_meta( $product_id, '_split_flavor_enabled', 'yes' );
     else                    delete_post_meta( $product_id, '_split_flavor_enabled' );
 
-    // Sync terms to product
     $slugs = array_values( array_unique( array_filter( array_map( function($f){ return $f['flavor'] ?? ''; }, $flavors ) ) ) );
     if ( $slugs ) wp_set_object_terms( $product_id, $slugs, $taxonomy, false );
 
