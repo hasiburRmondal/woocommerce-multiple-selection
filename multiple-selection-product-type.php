@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.4
+ * Version: 2.5.5
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.4' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.5' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -529,6 +529,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 			<input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
 			<input type="hidden" id="custom_flavor_data" name="custom_flavor_data" value="">
 			<input type="hidden" id="current_flavor_taxonomy" value="<?php echo esc_attr( $taxonomy ); ?>" />
+			<input type="hidden" id="ms_product_id" value="<?php echo (int) $product_id; ?>">
 			<input type="hidden" id="ms_admin_terms_nonce" value="<?php echo esc_attr( $admin_terms_nonce ); ?>" />
 		</div>
 	</div>
