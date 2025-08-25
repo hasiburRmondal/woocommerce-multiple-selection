@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.7
+ * Version: 2.6.8
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.7' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1928,6 +1928,13 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
     }
     echo '</tbody></table>';
 }, 9, 2);
+
+add_action( 'woocommerce_order_item_meta_end', function( $item_id, $item, $order, $plain_text ) {
+    // Default Woo will output this automatically in many templates,
+    // but this ensures invoice/email templates also get it.
+    echo wc_display_item_meta( $item );
+}, 10, 4 );
+
 
 
 /**
