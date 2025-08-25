@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.2
+ * Version: 2.5.3
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.3.0' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.3' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -669,8 +669,13 @@ add_action( 'woocommerce_product_data_panels', function() {
 			/* ========= EXPORT ========= */
 			$('#ms-export-attr-terms').on('click', function(e){
 				e.preventDefault();
-				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
-				if (!taxonomy) { alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+				const taxonomy   = $('#custom_flavor_taxonomy').val() || '';
+				const product_id = parseInt($('#ms_product_id').val(), 10) || 0; // <-- add
+
+				if (!taxonomy) { 
+					alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); 
+					return; 
+				}
 
 				$.ajax({
 					url: ajaxurl,
@@ -679,6 +684,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 					data: {
 						action: 'ms_export_attr_terms',
 						taxonomy: taxonomy,
+						product_id: product_id, // <-- add
 						security: $('#ms_admin_terms_nonce').val()
 					},
 					success: function(resp){
@@ -686,7 +692,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 							alert(resp && resp.data ? resp.data : 'Export failed.');
 							return;
 						}
-						const fname = resp.data.filename || ('flavors-' + taxonomy.replace(/^pa_/, '') + '.txt');
+						const fname = resp.data.filename || ('flavors-' + (product_id || 'product') + '.txt');
 						const blob  = new Blob([resp.data.content], {type: 'text/plain'});
 						const a     = document.createElement('a');
 						a.href = URL.createObjectURL(blob);
@@ -701,6 +707,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 					}
 				});
 			});
+
 
 			/* ========= IMPORT UI ========= */
 			$('#ms-import-attr-terms').on('click', function(e){
@@ -778,39 +785,60 @@ add_action( 'woocommerce_product_data_panels', function() {
 } );
 
 /**
- * Export all terms for a given attribute taxonomy as txt.
+ * Export ONLY the flavors assigned to the current product as a txt (one per line).
  */
 add_action('wp_ajax_ms_export_attr_terms', function () {
-	if ( ! current_user_can('manage_woocommerce') ) {
-		wp_send_json_error('forbidden', 403);
-	}
-	check_ajax_referer('ms_admin_terms_nonce', 'security');
+    if ( ! current_user_can('manage_woocommerce') ) {
+        wp_send_json_error('forbidden', 403);
+    }
+    check_ajax_referer('ms_admin_terms_nonce', 'security');
 
-	$taxonomy = isset($_POST['taxonomy']) ? sanitize_text_field(wp_unslash($_POST['taxonomy'])) : '';
-	if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
-		wp_send_json_error(__('Invalid taxonomy.', 'woocommerce'), 400);
-	}
+    $taxonomy   = isset($_POST['taxonomy']) ? sanitize_text_field(wp_unslash($_POST['taxonomy'])) : '';
+    $product_id = isset($_POST['product_id']) ? absint($_POST['product_id']) : 0;
 
-	$terms = get_terms([
-		'taxonomy'   => $taxonomy,
-		'hide_empty' => false,
-		'fields'     => 'all',
-		'number'     => 0,
-	]);
+    if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
+        wp_send_json_error(__('Invalid taxonomy.', 'woocommerce-multiple-selection'), 400);
+    }
+    if ( ! $product_id ) {
+        wp_send_json_error(__('Missing product ID.', 'woocommerce-multiple-selection'), 400);
+    }
 
-	if ( is_wp_error($terms) ) {
-		wp_send_json_error($terms->get_error_message(), 500);
-	}
+    // Get the product's saved flavor rows (keeps admin-table order).
+    $saved_flavors = get_post_meta($product_id, '_custom_flavor_data', true);
+    if ( ! is_array($saved_flavors) ) {
+        $saved_flavors = array();
+    }
 
-	// Export names only, one per line
-	$names = array_map(function($t){ return $t->name; }, $terms);
-	$content = implode("\n", $names);
+    if ( empty($saved_flavors) ) {
+        wp_send_json_error(__('This product has no assigned flavors to export.', 'woocommerce-multiple-selection'), 400);
+    }
 
-	wp_send_json_success([
-		'filename' => 'flavors-' . preg_replace('/^pa_/', '', $taxonomy) . '.txt',
-		'content'  => $content,
-	]);
+    $names = array();
+    foreach ( $saved_flavors as $row ) {
+        $slug = isset($row['flavor']) ? sanitize_title($row['flavor']) : '';
+        if ( ! $slug ) { continue; }
+
+        $term = get_term_by('slug', $slug, $taxonomy);
+        // If term removed/renamed, fall back to slug so you still see the value.
+        $names[] = $term && ! is_wp_error($term) ? $term->name : $slug;
+    }
+
+    // De-dupe while preserving order (in case the same flavor appears multiple times).
+    $names = array_values(array_unique(array_filter($names, 'strlen')));
+
+    if ( empty($names) ) {
+        wp_send_json_error(__('No valid flavors found for this product.', 'woocommerce-multiple-selection'), 400);
+    }
+
+    $product = wc_get_product($product_id);
+    $base    = $product ? sanitize_title($product->get_name()) : ('product-' . $product_id);
+
+    wp_send_json_success(array(
+        'filename' => $base . '-flavors.txt',
+        'content'  => implode("\n", $names),
+    ));
 });
+
 
 /**
  * Import terms (case-insensitive). Creates missing terms, returns slugs & names.
@@ -1592,6 +1620,148 @@ add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $car
 		}
 	}
 }, 20, 4 );
+
+// Save human-visible meta so Woo app & 3rd-party dashboards show the details.
+add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+	if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
+
+	$custom = $values['custom_selection_data'];
+	$product_id = $values['product_id'];
+
+	$quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+	if ( ! is_array($quantities) ) $quantities = array();
+	if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
+		$item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
+	}
+
+	if ( ! empty($custom['flavors'][0]) ) {
+		$first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+		if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
+			$item->add_meta_data('Nic Strength', $first['suffix'], true);
+		}
+	}
+
+	$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+	if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
+		foreach ($custom['flavors'] as $i => $slug) {
+			$parts = ms_split_flavor_name($product_id, $slug);
+			$label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+			if ( ! $item->get_meta($label, true) ) {
+				$item->add_meta_data($label, $parts['prefix'], true);
+			}
+		}
+	}
+}, 12, 4);
+
+/**
+ * Make Woo REST /orders include our Multiple Selection details so the Woo mobile app shows them.
+ * - REST-only (no DB writes)
+ * - Adds Quantity/Nic Strength/First..Tenth Flavor to line_item meta_data if missing
+ * - (Optional) Append a comma-separated summary to REST item name
+ *
+ * Opt-in (recommended if the app still ignores meta):
+ *   define('MS_WOO_APP_APPEND_NAME', true);  // in wp-config.php
+ */
+
+if ( ! defined('MS_WOO_APP_APPEND_NAME') ) {
+    define('MS_WOO_APP_APPEND_NAME', false); // default: meta only, no name change
+}
+
+function ms_rest_enrich_order_items($response, $order, $request) {
+    if ( is_wp_error($response) ) return $response;
+    if ( ! defined('REST_REQUEST') || ! REST_REQUEST ) return $response;
+
+    $data = $response->get_data();
+    if ( empty($data['line_items']) ) return $response;
+
+    // Map line item ID -> index in REST payload
+    $idx_by_id = [];
+    foreach ($data['line_items'] as $i => $li) {
+        if ( isset($li['id']) ) $idx_by_id[(int)$li['id']] = $i;
+    }
+
+    foreach ( $order->get_items('line_item') as $item ) {
+        $iid = (int) $item->get_id();
+        if ( ! isset($idx_by_id[$iid]) ) continue;
+
+        $custom = $item->get_meta('_custom_selection_data');
+        if ( empty($custom) || ! is_array($custom) ) continue; // nothing to show
+
+        $product = $item->get_product();
+        $product_id = $product ? $product->get_id() : 0;
+
+        $i = $idx_by_id[$iid];
+        if ( empty($data['line_items'][$i]['meta_data']) || ! is_array($data['line_items'][$i]['meta_data']) ) {
+            $data['line_items'][$i]['meta_data'] = [];
+        }
+        $meta =& $data['line_items'][$i]['meta_data'];
+
+        $has_key = static function ($key) use ($meta) {
+            foreach ($meta as $m) {
+                if ( isset($m['key']) && strcasecmp($m['key'], $key) === 0 ) return true;
+            }
+            return false;
+        };
+        $add_meta = static function ($key, $value) use (&$meta, $has_key) {
+            $value = (string) $value;
+            if ($value === '' || $has_key($key)) return;
+            $meta[] = [
+                'key'           => $key,
+                'value'         => $value,
+                'display_key'   => $key,
+                'display_value' => $value,
+            ];
+        };
+
+        // Quantity title (e.g., "3pc")
+        $qtitle = '';
+        $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+        if ( is_array($quantities) && isset($custom['key'], $quantities[$custom['key']]['title']) ) {
+            $qtitle = (string) $quantities[$custom['key']]['title'];
+            $add_meta('Quantity', $qtitle);
+        }
+
+        // Nic strength from 1st flavor suffix (split mode)
+        if ( ! empty($custom['flavors'][0]) ) {
+            $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+            if ( ! empty($first['suffix']) ) {
+                $add_meta('Nic Strength', $first['suffix']);
+            }
+        }
+
+        // Flavor rows (prefix part)
+        $labels = ['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'];
+        $flavor_names = [];
+        foreach ( (array) ($custom['flavors'] ?? []) as $n => $slug ) {
+            $parts = ms_split_flavor_name($product_id, $slug);
+            $label = ($labels[$n] ?? ($n + 1) . 'th') . ' Flavor';
+            $add_meta($label, $parts['prefix']);
+            $flavor_names[] = $parts['prefix'];
+        }
+
+        // (Optional) append readable summary to REST item name ONLY
+        if ( MS_WOO_APP_APPEND_NAME ) {
+            $tokens = array_filter(array_merge(
+                $qtitle !== '' ? [$qtitle] : [],
+                $flavor_names
+            ), 'strlen');
+
+            if ( $tokens ) {
+                $suffix = ' — ' . implode(', ', $tokens);
+                if ( strpos($data['line_items'][$i]['name'], $suffix) === false ) {
+                    $data['line_items'][$i]['name'] = rtrim($data['line_items'][$i]['name']) . $suffix;
+                }
+            }
+        }
+    }
+
+    $response->set_data($data);
+    return $response;
+}
+
+// Hook both filter names for WooCommerce version compatibility (some use *_object).
+add_filter('woocommerce_rest_prepare_shop_order',        'ms_rest_enrich_order_items', 20, 3);
+add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_items', 20, 3);
 
 /**
  * Show flavors with SKU under order items (kept from original)
