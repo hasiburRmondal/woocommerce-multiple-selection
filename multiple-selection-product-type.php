@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.3
+ * Version: 2.5.4
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.3' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.4' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -785,49 +785,68 @@ add_action( 'woocommerce_product_data_panels', function() {
 } );
 
 /**
- * Export ONLY the flavors assigned to the current product as a txt (one per line).
+ * Export ONLY this product's assigned flavor names (one per line) as a .txt file.
  */
+remove_all_actions('wp_ajax_ms_export_attr_terms'); // ensure only one handler
 add_action('wp_ajax_ms_export_attr_terms', function () {
+    // Cap & nonce (keep them strict, but make errors clear)
     if ( ! current_user_can('manage_woocommerce') ) {
-        wp_send_json_error('forbidden', 403);
+        wp_send_json_error('Permission denied (manage_woocommerce required).', 403);
     }
-    check_ajax_referer('ms_admin_terms_nonce', 'security');
+    if ( ! check_ajax_referer('ms_admin_terms_nonce', 'security', false) ) {
+        wp_send_json_error('Security check failed (bad or missing nonce).', 400);
+    }
 
-    $taxonomy   = isset($_POST['taxonomy']) ? sanitize_text_field(wp_unslash($_POST['taxonomy'])) : '';
-    $product_id = isset($_POST['product_id']) ? absint($_POST['product_id']) : 0;
+    // Product ID: prefer posted value, then GET param, then current screen/post
+    $product_id = 0;
+    if ( isset($_POST['product_id']) ) $product_id = absint($_POST['product_id']);
+    if ( ! $product_id && isset($_GET['post']) ) $product_id = absint($_GET['post']);
+    if ( ! $product_id && isset($_POST['post_ID']) ) $product_id = absint($_POST['post_ID']);
 
-    if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
-        wp_send_json_error(__('Invalid taxonomy.', 'woocommerce-multiple-selection'), 400);
+    // As a last resort, try global $post if available
+    if ( ! $product_id ) {
+        $maybe_post = get_post();
+        if ( $maybe_post && $maybe_post->post_type === 'product' ) {
+            $product_id = (int) $maybe_post->ID;
+        }
     }
     if ( ! $product_id ) {
-        wp_send_json_error(__('Missing product ID.', 'woocommerce-multiple-selection'), 400);
+        wp_send_json_error('Missing product ID.', 400);
     }
 
-    // Get the product's saved flavor rows (keeps admin-table order).
+    // Taxonomy: prefer posted; else use the product’s saved one
+    $taxonomy = '';
+    if ( isset($_POST['taxonomy']) ) {
+        $taxonomy = sanitize_text_field(wp_unslash($_POST['taxonomy']));
+    }
+    if ( ! $taxonomy ) {
+        $taxonomy = ms_get_flavor_taxonomy($product_id);
+    }
+    if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
+        wp_send_json_error('Invalid or missing flavor attribute taxonomy.', 400);
+    }
+
+    // Read only the product’s saved flavor rows
     $saved_flavors = get_post_meta($product_id, '_custom_flavor_data', true);
-    if ( ! is_array($saved_flavors) ) {
-        $saved_flavors = array();
-    }
-
-    if ( empty($saved_flavors) ) {
-        wp_send_json_error(__('This product has no assigned flavors to export.', 'woocommerce-multiple-selection'), 400);
+    if ( ! is_array($saved_flavors) || empty($saved_flavors) ) {
+        wp_send_json_error('This product has no assigned flavors to export.', 400);
     }
 
     $names = array();
     foreach ( $saved_flavors as $row ) {
         $slug = isset($row['flavor']) ? sanitize_title($row['flavor']) : '';
-        if ( ! $slug ) { continue; }
+        if ( ! $slug ) continue;
 
         $term = get_term_by('slug', $slug, $taxonomy);
-        // If term removed/renamed, fall back to slug so you still see the value.
-        $names[] = $term && ! is_wp_error($term) ? $term->name : $slug;
+        // If term vanished, export slug so you still see the value
+        $names[] = ($term && ! is_wp_error($term)) ? $term->name : $slug;
     }
 
-    // De-dupe while preserving order (in case the same flavor appears multiple times).
+    // De-dupe while preserving order
     $names = array_values(array_unique(array_filter($names, 'strlen')));
 
     if ( empty($names) ) {
-        wp_send_json_error(__('No valid flavors found for this product.', 'woocommerce-multiple-selection'), 400);
+        wp_send_json_error('No valid flavors found for this product.', 400);
     }
 
     $product = wc_get_product($product_id);
