@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.5
+ * Version: 2.5.6
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.5' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.6' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -437,11 +437,12 @@ add_action( 'woocommerce_product_data_panels', function() {
 			<p><strong><?php esc_html_e( 'Quantity Options', 'woocommerce' ); ?></strong></p>
 			<table id="quantity-repeater" class="widefat">
 				<thead>
-					<tr><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
+					<tr><th style="width:28px;">↕</th><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
 				</thead>
 				<tbody>
 					<?php foreach ( $saved_quantities as $quantity ) : ?>
 						<tr>
+							<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
 							<td><input type="text" class="title" value="<?php echo esc_attr( $quantity['title'] ?? '' ); ?>" /></td>
 							<td><input type="number" class="pieces" value="<?php echo esc_attr( $quantity['pieces'] ?? '' ); ?>" /></td>
 							<td><input type="number" class="hold_qty" value="<?php echo esc_attr( $quantity['hold_qty'] ?? '' ); ?>" /></td>
@@ -497,6 +498,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 			<table id="flavor-repeater" class="widefat">
 				<thead>
 					<tr>
+						<th style="width:28px;">↕</th> <!-- drag handle -->
 						<th><?php esc_html_e( 'Flavor', 'woocommerce' ); ?></th>
 						<th><?php esc_html_e( 'SKU', 'woocommerce' ); ?></th>
 						<th><?php esc_html_e( 'Stock Qty', 'woocommerce' ); ?></th>
@@ -507,6 +509,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 				<tbody>
 					<?php foreach ( $saved_flavors as $flavor ) : ?>
 						<tr>
+							<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
 							<td>
 								<select class="flavor">
 									<?php foreach ( $flavors as $flavor_term ) : ?>
@@ -538,6 +541,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 	jQuery(document).ready(function($){
 		function addQuantityRow(title = '', pieces = '', hold_qty = '', price = '') {
 			const row = `<tr>
+				<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
 				<td><input type="text" class="title" value="${title}" /></td>
 				<td><input type="number" class="pieces" value="${pieces}" /></td>
 				<td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
@@ -555,6 +559,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 				optionsHtml += `<option value="${option.value}" ${flavor === option.value ? 'selected' : ''}>${option.name}</option>`;
 			});
 			const row = `<tr>
+				<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
 				<td><select class="flavor">${optionsHtml}</select></td>
 				<td><input type="text" class="sku" value="${sku}" /></td>
 				<td><input type="number" class="stock" value="${stock}" /></td>
@@ -567,6 +572,37 @@ add_action( 'woocommerce_product_data_panels', function() {
 		$(document).on('click', '.add_quantity_row', function() { addQuantityRow(); });
 		$(document).on('click', '.add_flavor_row', function() { addFlavorRow(); });
 		$(document).on('click', '.remove_row', function() { $(this).closest('tr').remove(); });
+
+		// Make tables sortable
+		// Make flavor rows sortable by drag handle
+		function msInitFlavorSortable() {
+		const $tb = jQuery('#flavor-repeater tbody');
+
+		// helper keeps column widths while dragging
+		function fixHelper(e, ui) {
+			ui.children().each(function() { jQuery(this).width(jQuery(this).width()); });
+			return ui;
+		}
+
+		if ($tb.data('ui-sortable')) {
+			$tb.sortable('refresh');
+		} else {
+			$tb.sortable({
+			handle: '.ms-row-handle',
+			helper: fixHelper,
+			containment: 'parent',
+			axis: 'y',
+			tolerance: 'pointer'
+			});
+		}
+		}
+		msInitFlavorSortable();
+
+		// Refresh sortable after dynamic row adds/import
+		jQuery(document).on('click', '.add_flavor_row', msInitFlavorSortable);
+		jQuery(document).on('click', '.add_quantity_row', msInitFlavorSortable);
+		jQuery(document).on('click', '#process-flavor-select', msInitFlavorSortable);
+
 
 		$('form').on('submit', function(){
 			let quantityData = [];
@@ -663,6 +699,14 @@ add_action( 'woocommerce_product_data_panels', function() {
 		});
 	});
 	</script>
+
+<style>
+#flavor-repeater .ms-drag { width:28px; text-align:center; }
+.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
+.ms-row-handle:hover { opacity:1; }
+#flavor-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
+
+</style>
 
 	<script>
 		jQuery(function($){
@@ -956,6 +1000,10 @@ add_action('admin_enqueue_scripts', function ($hook) {
         wp_enqueue_script('selectWoo');
         wp_enqueue_style('select2');
     }
+
+	// Also need sortable for drag & drop
+	wp_enqueue_script('jquery-ui-sortable');
+
 });
 
 /**
