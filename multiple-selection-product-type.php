@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.1
+ * Version: 2.5.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -455,7 +455,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 
 			<p><strong><?php esc_html_e( 'Flavor Options', 'woocommerce' ); ?></strong></p>
 
-			<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
+			<!-- <button type="button" class="button" id="bulk-add-btn"><?php //esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button> -->
 
 			<div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
 				<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
