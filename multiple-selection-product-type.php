@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.4
+ * Version: 2.6.5
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.4' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.5' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1647,39 +1647,50 @@ add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $car
 /**
  * Show selection data in order details (frontend/backoffice)
  */
-add_action( 'woocommerce_order_item_meta_start', function( $item_id, $item ) {
-	$custom_data = $item->get_meta( '_custom_selection_data' );
-	if ( $custom_data ) {
-		echo '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
+add_action('woocommerce_order_item_meta_start', function($item_id, $item) {
+    // Skip on admin edit screens to prevent duplicate output
+    if ( is_admin() && function_exists('get_current_screen') ) {
+        $screen = get_current_screen();
+        if ( $screen && in_array($screen->id, array(
+            'shop_order',
+            'woocommerce_page_wc-orders',
+            'woocommerce_page_wc-orders--edit',
+        ), true) ) {
+            return;
+        }
+    }
 
-		if ( isset( $custom_data['key'] ) ) {
-			$quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
-			if ( ! is_array( $quantities ) ) {
-				$quantities = array();
-			}
-			if ( isset( $quantities[ $custom_data['key'] ] ) ) {
-				$quantity = $quantities[ $custom_data['key'] ];
-				echo '<div><strong>' . esc_html__( 'Quantity', 'woocommerce' ) . ':</strong> ' . esc_html( $quantity['title'] ) . '</div>';
-			}
-		}
+    $custom_data = $item->get_meta('_custom_selection_data');
+    if (!$custom_data) return;
 
-		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
-			$first_flavor_parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
-			if ( $first_flavor_parts['suffix'] ) {
-				echo '<div><strong>' . esc_html__( 'Nic Strength', 'woocommerce' ) . ':</strong> ' . esc_html( $first_flavor_parts['suffix'] ) . '</div>';
-			}
+    echo '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
 
-			$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
-			foreach ( $custom_data['flavors'] as $i => $flavor_slug ) {
-				$parts = ms_split_flavor_name( $item->get_product_id(), $flavor_slug );
-				$label = $labels[ $i ] ?? ( $i + 1 ) . 'th';
-				echo '<div><strong>' . esc_html( $label . ' Flavor:' ) . '</strong> ' . esc_html( $parts['prefix'] ) . '</div>';
-			}
-		}
+    // Quantity
+    if (isset($custom_data['key'])) {
+        $quantities = get_post_meta($item->get_product_id(), '_custom_quantity_data', true);
+        if (!is_array($quantities)) $quantities = [];
+        if (isset($quantities[$custom_data['key']])) {
+            $quantity = $quantities[$custom_data['key']];
+            echo '<div><strong>' . __('Quantity', 'woocommerce') . ':</strong> ' . esc_html($quantity['title']) . '</div>';
+        }
+    }
 
-		echo '</div>';
-	}
-}, 10, 2 );
+    // Nic Strength + flavors
+    if (isset($custom_data['flavors']) && is_array($custom_data['flavors'])) {
+        $first = ms_split_flavor_name($item->get_product_id(), $custom_data['flavors'][0]);
+        if (!empty($first['suffix'])) {
+            echo '<div><strong>' . __('Nic Strength', 'woocommerce') . ':</strong> ' . esc_html($first['suffix']) . '</div>';
+        }
+        $labels = ['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'];
+        foreach ($custom_data['flavors'] as $i => $slug) {
+            $parts = ms_split_flavor_name($item->get_product_id(), $slug);
+            $label = $labels[$i] ?? ($i + 1) . 'th';
+            echo '<div><strong>' . esc_html($label . ' Flavor:') . '</strong> ' . esc_html($parts['prefix']) . '</div>';
+        }
+    }
+
+    echo '</div>';
+}, 10, 2);
 
 /**
  * Reduce flavor stock on order creation (respects buy_back_order)
@@ -1724,36 +1735,36 @@ add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $car
 }, 20, 4 );
 
 // Save human-visible meta so Woo app & 3rd-party dashboards show the details.
-add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
-	if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
+// add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+// 	if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
 
-	$custom = $values['custom_selection_data'];
-	$product_id = $values['product_id'];
+// 	$custom = $values['custom_selection_data'];
+// 	$product_id = $values['product_id'];
 
-	$quantities = get_post_meta($product_id, '_custom_quantity_data', true);
-	if ( ! is_array($quantities) ) $quantities = array();
-	if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
-		$item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
-	}
+// 	$quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+// 	if ( ! is_array($quantities) ) $quantities = array();
+// 	if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
+// 		$item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
+// 	}
 
-	if ( ! empty($custom['flavors'][0]) ) {
-		$first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
-		if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
-			$item->add_meta_data('Nic Strength', $first['suffix'], true);
-		}
-	}
+// 	if ( ! empty($custom['flavors'][0]) ) {
+// 		$first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+// 		if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
+// 			$item->add_meta_data('Nic Strength', $first['suffix'], true);
+// 		}
+// 	}
 
-	$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
-	if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
-		foreach ($custom['flavors'] as $i => $slug) {
-			$parts = ms_split_flavor_name($product_id, $slug);
-			$label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
-			if ( ! $item->get_meta($label, true) ) {
-				$item->add_meta_data($label, $parts['prefix'], true);
-			}
-		}
-	}
-}, 12, 4);
+// 	$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+// 	if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
+// 		foreach ($custom['flavors'] as $i => $slug) {
+// 			$parts = ms_split_flavor_name($product_id, $slug);
+// 			$label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+// 			if ( ! $item->get_meta($label, true) ) {
+// 				$item->add_meta_data($label, $parts['prefix'], true);
+// 			}
+// 		}
+// 	}
+// }, 12, 4);
 
 /**
  * Make Woo REST /orders include our Multiple Selection details so the Woo mobile app shows them.
@@ -1868,60 +1879,152 @@ add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_i
 /**
  * Show flavors with SKU under order items (kept from original)
  */
-add_action( 'woocommerce_after_order_itemmeta', function( $item_id, $item ) {
-	$custom_data = $item->get_meta( '_custom_selection_data' );
-	if ( $custom_data ) {
-		echo '<div class="custom-cart-data" style="font-size:14px;margin-top:4px;">';
+add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
+    // Only on the two Woo admin edit screens; nowhere else (prevents PDF output)
+    if ( ! is_admin() || ! function_exists('get_current_screen') ) return;
+    $screen = get_current_screen();
+    $allowed = array('shop_order', 'woocommerce_page_wc-orders', 'woocommerce_page_wc-orders--edit');
+    if ( ! $screen || ! in_array($screen->id, $allowed, true) ) return;
 
-		if ( isset( $custom_data['key'] ) ) {
-			$quantities = get_post_meta( $item->get_product_id(), '_custom_quantity_data', true );
-			if ( ! is_array( $quantities ) ) {
-				$quantities = array();
-			}
-			if ( isset( $quantities[ $custom_data['key'] ] ) ) {
-				$quantity = $quantities[ $custom_data['key'] ];
-				echo '<div><strong>' . esc_html__( 'Quantity', 'woocommerce' ) . ':</strong> ' . esc_html( $quantity['title'] ) . '</div>';
-			}
-		}
+    $custom_data = $item->get_meta('_custom_selection_data');
+    if ( ! $custom_data ) return;
 
-		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
-			$taxonomy    = ms_get_flavor_taxonomy( $item->get_product_id() );
-			$flavor_meta = get_post_meta( $item->get_product_id(), '_custom_flavor_data', true );
-			if ( ! is_array( $flavor_meta ) ) {
-				$flavor_meta = array();
-			}
+    $product_id = $item->get_product_id();
+    $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+    if ( ! is_array($quantities) ) $quantities = [];
 
-			$sku_map = array();
-			foreach ( $flavor_meta as $f ) {
-				if ( ! empty( $f['flavor'] ) ) {
-					$sku_map[ $f['flavor'] ] = $f['sku'] ?? '';
-				}
-			}
+    $rows = [];
 
-			$first_flavor_parts = ms_split_flavor_name( $item->get_product_id(), $custom_data['flavors'][0] );
-			if ( $first_flavor_parts['suffix'] ) {
-				echo '<div><strong>' . esc_html__( 'Nic Strength:', 'woocommerce' ) . '</strong> ' . esc_html( $first_flavor_parts['suffix'] ) . '</div>';
-			}
+    // Quantity title (e.g., "3pc")
+    if ( isset($custom_data['key'], $quantities[$custom_data['key']]['title']) ) {
+        $rows[] = ['label' => __('Quantity','woocommerce'), 'value' => $quantities[$custom_data['key']]['title']];
+    }
 
-			$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
-			foreach ( $custom_data['flavors'] as $i => $flavor_slug ) {
-				$term  = get_term_by( 'slug', $flavor_slug, $taxonomy );
-				if ( $term ) {
-					$parts = ms_split_flavor_name( $item->get_product_id(), $flavor_slug );
-					$label = $labels[ $i ] ?? ( $i + 1 ) . 'th';
-					$sku   = $sku_map[ $flavor_slug ] ?? '';
-					echo '<div><strong>' . esc_html( $label . ' Flavor:' ) . '</strong> ' . esc_html( $parts['prefix'] );
-					if ( $sku ) {
-						echo ' <small>[<strong>SKU:</strong> ' . esc_html( $sku ) . ']</small>';
-					}
-					echo '</div>';
-				}
-			}
-		}
+    // Nic Strength from first flavor suffix (if split mode naming)
+    if ( ! empty($custom_data['flavors'][0]) ) {
+        $first = ms_split_flavor_name($product_id, $custom_data['flavors'][0]);
+        if ( ! empty($first['suffix']) ) {
+            $rows[] = ['label' => __('Nic Strength','woocommerce'), 'value' => $first['suffix']];
+        }
+    }
 
-		echo '</div>';
-	}
-}, 10, 2 );
+    // Flavor rows
+    $labels = ['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'];
+    foreach ( (array) ($custom_data['flavors'] ?? []) as $i => $slug ) {
+        $parts = ms_split_flavor_name($product_id, $slug);
+        $label_text = ($labels[$i] ?? ($i+1).'th') . ' ' . __('Flavor','woocommerce');
+        $rows[] = ['label' => $label_text, 'value' => $parts['prefix']];
+    }
+
+    if ( empty($rows) ) return;
+
+    echo '<table class="display_meta"><tbody>';
+    foreach ($rows as $r) {
+        echo '<tr><th>' . esc_html(rtrim($r['label'], ':')) . ':</th><td>' . esc_html($r['value']) . '</td></tr>';
+    }
+    echo '</tbody></table>';
+}, 9, 2);
+
+
+/**
+ * Append our custom flavors block directly AFTER the product name
+ * for any WC_Order_Item (works in WebToffee PDFs, emails, My Account, etc.).
+ */
+add_filter( 'woocommerce_order_item_get_name', function( $name, $order_item ) {
+
+    // 1) Skip ONLY on admin order edit screens (so admin page doesn't get duplicate lines),
+    //    but still allow when a PDF is generated from admin.
+    if ( is_admin() && function_exists( 'get_current_screen' ) ) {
+        $screen = get_current_screen();
+        if ( $screen && in_array( $screen->id, array(
+            'shop_order',
+            'woocommerce_page_wc-orders',
+            'woocommerce_page_wc-orders--edit',
+        ), true ) ) {
+            return $name;
+        }
+    }
+
+    if ( ! $order_item instanceof WC_Order_Item_Product ) {
+        return $name;
+    }
+
+    // 2) If we've already appended for this item in this request, don't append again
+    static $ms_name_appended = array();
+    $iid = $order_item->get_id();
+    if ( isset( $ms_name_appended[ $iid ] ) && $ms_name_appended[ $iid ] ) {
+        return $name;
+    }
+
+    // 3) If our block/class already exists in the name (some templates reuse), skip
+    if ( stripos( $name, 'ms-after-name' ) !== false ) {
+        return $name;
+    }
+
+    $custom = $order_item->get_meta( '_custom_selection_data' );
+    if ( empty( $custom ) || ! is_array( $custom ) ) {
+        return $name;
+    }
+
+    $lines = array();
+
+    // Quantity title
+    if ( isset( $custom['key'] ) ) {
+        $quantities = get_post_meta( $order_item->get_product_id(), '_custom_quantity_data', true );
+        if ( is_array( $quantities ) && isset( $quantities[ $custom['key'] ]['title'] ) ) {
+            $lines[] = '<span><strong>' . esc_html__( 'Quantity:', 'woocommerce' ) . '</strong> ' . esc_html( $quantities[ $custom['key'] ]['title'] ) . '</span>';
+        }
+    }
+
+    // Flavors, nic strength, SKU
+    if ( ! empty( $custom['flavors'] ) && is_array( $custom['flavors'] ) ) {
+        $product_id  = $order_item->get_product_id();
+        $taxonomy    = ms_get_flavor_taxonomy( $product_id );
+        $flavor_meta = get_post_meta( $product_id, '_custom_flavor_data', true );
+        if ( ! is_array( $flavor_meta ) ) $flavor_meta = array();
+
+        $sku_map = array();
+        foreach ( $flavor_meta as $f ) {
+            if ( ! empty( $f['flavor'] ) ) {
+                $sku_map[ $f['flavor'] ] = $f['sku'] ?? '';
+            }
+        }
+
+        $first_parts = ms_split_flavor_name( $product_id, $custom['flavors'][0] );
+        if ( ! empty( $first_parts['suffix'] ) ) {
+            $lines[] = '<span><strong>' . esc_html__( 'Nic Strength:', 'woocommerce' ) . '</strong> ' . esc_html( $first_parts['suffix'] ) . '</span>';
+        }
+
+        $labels = array( 'First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth' );
+        foreach ( $custom['flavors'] as $i => $slug ) {
+            $term = get_term_by( 'slug', $slug, $taxonomy );
+            if ( $term ) {
+                $parts = ms_split_flavor_name( $product_id, $slug );
+                $label = $labels[ $i ] ?? ( $i + 1 ) . 'th';
+                $sku   = $sku_map[ $slug ] ?? '';
+                $line  = '<span><strong>' . esc_html( $label . ' Flavor:' ) . '</strong> ' . esc_html( $parts['prefix'] ) . '</span>';
+                if ( $sku ) {
+                    $line .= ' <small>[<strong>SKU:</strong> ' . esc_html( $sku ) . ']</small>';
+                }
+                $lines[] = $line;
+            }
+        }
+    }
+
+    if ( empty( $lines ) ) {
+        return $name;
+    }
+
+    $block = '<div class="ms-after-name" style="font-size:11px; line-height:1.35; margin-top:2px;">'
+           . implode( '<br/>', $lines )
+           . '</div>';
+
+    // mark appended for this item so subsequent calls in the same render don’t duplicate
+    $ms_name_appended[ $iid ] = true;
+
+    return $name . wp_kses_post( $block );
+}, 20, 2 );
+
 
 /**
  * Price HTML on loops/single (min price display kept)
