@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.8
+ * Version: 2.6.9
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.8' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.9' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1929,11 +1929,23 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
     echo '</tbody></table>';
 }, 9, 2);
 
+
+/**
+ * Ensure public line item meta (Quantity, Nic Strength, First/Second Flavor, …)
+ * shows in emails and PDF invoices, even if that template doesn’t call
+ * wc_display_item_meta() by itself.
+ */
 add_action( 'woocommerce_order_item_meta_end', function( $item_id, $item, $order, $plain_text ) {
-    // Default Woo will output this automatically in many templates,
-    // but this ensures invoice/email templates also get it.
-    echo wc_display_item_meta( $item );
+    // Run in email templates or common PDF invoice contexts only
+    $in_email = did_action( 'woocommerce_email_header' ) || did_action( 'woocommerce_email_before_order_table' );
+    $in_pdf   = defined( 'WPO_WCPDF_VERSION' ) || class_exists( 'WPO\WC\PDF_Invoices\Documents\Invoice' ) || class_exists( 'WooCommerce_PDF_Invoices' );
+
+    if ( $in_email || $in_pdf ) {
+        // This prints all non-underscore meta (your saved labels)
+        wc_display_item_meta( $item );
+    }
 }, 10, 4 );
+
 
 
 
