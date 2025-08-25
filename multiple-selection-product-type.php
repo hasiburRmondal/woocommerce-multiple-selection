@@ -2376,6 +2376,5 @@ require_once __DIR__ . '/ms-flavor-sales-report.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-low-stock-alert.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-notify-requests-page.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-invoice.php';
-require_once plugin_dir_path( __FILE__ ) . 'ms-import-export.php';
 
 
