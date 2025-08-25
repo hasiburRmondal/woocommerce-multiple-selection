@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.0
+ * Version: 2.5.1
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -457,6 +457,25 @@ add_action( 'woocommerce_product_data_panels', function() {
 
 			<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
 
+			<div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
+				<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
+				<button type="button" class="button" id="ms-export-attr-terms"><?php esc_html_e( 'Export', 'woocommerce' ); ?></button>
+				<button type="button" class="button" id="ms-import-attr-terms"><?php esc_html_e( 'Import', 'woocommerce' ); ?></button>
+			</div>
+
+			<?php /* === Import Modal (hidden) === */ ?>
+			<div id="ms-import-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
+				<div style="background:#fff; width:640px; max-width:95vw; padding:18px 18px 14px; border-radius:10px; position:relative;">
+					<button type="button" id="ms-import-close" class="button" style="position:absolute; right:10px; top:10px;">×</button>
+					<h3 style="margin:0 0 10px;"><?php esc_html_e('Import Flavors to Selected Attribute', 'woocommerce'); ?></h3>
+					<p style="margin:6px 0 10px;"><?php esc_html_e('Paste one or more flavor names separated by "|" or new lines. Case-insensitive. Missing flavors will be created inside the selected Flavor Attribute.', 'woocommerce'); ?></p>
+					<textarea id="ms-import-textarea" rows="8" style="width:100%;"></textarea>
+					<div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+						<button type="button" class="button button-primary" id="ms-import-submit"><?php esc_html_e('Import Now', 'woocommerce'); ?></button>
+					</div>
+				</div>
+			</div>
+
 			<p class="form-field show_if_multiple_selection">
 				<label for="split_flavor_mode">
 					<input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked( get_post_meta( $product_id, '_split_flavor_enabled', true ), 'yes' ); ?> />
@@ -590,7 +609,8 @@ add_action( 'woocommerce_product_data_panels', function() {
 				return {
 					action: 'search_pa_flavors_terms',
 					q: params.term,
-					taxonomy: $('#current_flavor_taxonomy').val()
+					taxonomy: $('#current_flavor_taxonomy').val(),
+					security: $('#ms_admin_terms_nonce').val() // <-- send nonce
 				};
 				},
 				processResults: function (data) {
@@ -642,8 +662,231 @@ add_action( 'woocommerce_product_data_panels', function() {
 		});
 	});
 	</script>
+
+	<script>
+		jQuery(function($){
+
+			/* ========= EXPORT ========= */
+			$('#ms-export-attr-terms').on('click', function(e){
+				e.preventDefault();
+				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
+				if (!taxonomy) { alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+
+				$.ajax({
+					url: ajaxurl,
+					method: 'POST',
+					dataType: 'json',
+					data: {
+						action: 'ms_export_attr_terms',
+						taxonomy: taxonomy,
+						security: $('#ms_admin_terms_nonce').val()
+					},
+					success: function(resp){
+						if (!resp || !resp.success || !resp.data || !resp.data.content) {
+							alert(resp && resp.data ? resp.data : 'Export failed.');
+							return;
+						}
+						const fname = resp.data.filename || ('flavors-' + taxonomy.replace(/^pa_/, '') + '.txt');
+						const blob  = new Blob([resp.data.content], {type: 'text/plain'});
+						const a     = document.createElement('a');
+						a.href = URL.createObjectURL(blob);
+						a.download = fname;
+						document.body.appendChild(a);
+						a.click();
+						a.remove();
+						URL.revokeObjectURL(a.href);
+					},
+					error: function(){
+						alert('Export failed (AJAX).');
+					}
+				});
+			});
+
+			/* ========= IMPORT UI ========= */
+			$('#ms-import-attr-terms').on('click', function(e){
+				e.preventDefault();
+				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
+				if (!taxonomy) { alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+				$('#ms-import-textarea').val('');
+				$('#ms-import-modal').css('display','flex');
+			});
+			$('#ms-import-close').on('click', function(){ $('#ms-import-modal').hide(); });
+
+			/* ========= IMPORT SUBMIT ========= */
+			$('#ms-import-submit').on('click', function(){
+				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
+				let raw = ($('#ms-import-textarea').val() || '').trim();
+				if (!raw) { alert('<?php echo esc_js(__('Please paste one or more flavors.', 'woocommerce')); ?>'); return; }
+
+				// Split by "|" or newlines
+				let parts = raw.split(/[|\n\r]+/).map(s => s.trim()).filter(Boolean);
+				if (!parts.length) { alert('<?php echo esc_js(__('No valid flavors found.', 'woocommerce')); ?>'); return; }
+
+				$(this).prop('disabled', true);
+
+				$.ajax({
+					url: ajaxurl,
+					method: 'POST',
+					dataType: 'json',
+					data: {
+						action: 'ms_import_attr_terms',
+						taxonomy: taxonomy,
+						names: JSON.stringify(parts),
+						security: $('#ms_admin_terms_nonce').val()
+					},
+					success: function(resp){
+						$('#ms-import-submit').prop('disabled', false);
+						if (!resp || !resp.success || !resp.data || !Array.isArray(resp.data.terms)) {
+							alert(resp && resp.data ? resp.data : 'Import failed.');
+							return;
+						}
+
+						// Append to flavor repeater any terms that are not already there
+						const existingSlugs = new Set();
+						$('#flavor-repeater tbody select.flavor').each(function(){
+							existingSlugs.add($(this).val());
+						});
+
+						resp.data.terms.forEach(function(t){
+							if (!t || !t.slug || existingSlugs.has(t.slug)) return;
+
+							// build row consistent with your addFlavorRow() format
+							let row = `<tr>
+								<td><select class="flavor"><option value="${t.slug}" selected>${t.name}</option></select></td>
+								<td><input type="text" class="sku" value="" /></td>
+								<td><input type="number" class="stock" value="0" /></td>
+								<td><input type="checkbox" class="buy_back_order" /></td>
+								<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+							</tr>`;
+							$('#flavor-repeater tbody').append(row);
+							existingSlugs.add(t.slug);
+						});
+
+						$('#ms-import-modal').hide();
+					},
+					error: function(){
+						$('#ms-import-submit').prop('disabled', false);
+						alert('Import failed (AJAX).');
+					}
+				});
+			});
+
+		});
+	</script>
+
 	<?php
 } );
+
+/**
+ * Export all terms for a given attribute taxonomy as txt.
+ */
+add_action('wp_ajax_ms_export_attr_terms', function () {
+	if ( ! current_user_can('manage_woocommerce') ) {
+		wp_send_json_error('forbidden', 403);
+	}
+	check_ajax_referer('ms_admin_terms_nonce', 'security');
+
+	$taxonomy = isset($_POST['taxonomy']) ? sanitize_text_field(wp_unslash($_POST['taxonomy'])) : '';
+	if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
+		wp_send_json_error(__('Invalid taxonomy.', 'woocommerce'), 400);
+	}
+
+	$terms = get_terms([
+		'taxonomy'   => $taxonomy,
+		'hide_empty' => false,
+		'fields'     => 'all',
+		'number'     => 0,
+	]);
+
+	if ( is_wp_error($terms) ) {
+		wp_send_json_error($terms->get_error_message(), 500);
+	}
+
+	// Export names only, one per line
+	$names = array_map(function($t){ return $t->name; }, $terms);
+	$content = implode("\n", $names);
+
+	wp_send_json_success([
+		'filename' => 'flavors-' . preg_replace('/^pa_/', '', $taxonomy) . '.txt',
+		'content'  => $content,
+	]);
+});
+
+/**
+ * Import terms (case-insensitive). Creates missing terms, returns slugs & names.
+ */
+add_action('wp_ajax_ms_import_attr_terms', function () {
+	if ( ! current_user_can('manage_woocommerce') ) {
+		wp_send_json_error('forbidden', 403);
+	}
+	check_ajax_referer('ms_admin_terms_nonce', 'security');
+
+	$taxonomy = isset($_POST['taxonomy']) ? sanitize_text_field(wp_unslash($_POST['taxonomy'])) : '';
+	$namesRaw = isset($_POST['names']) ? wp_unslash($_POST['names']) : '[]';
+
+	if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
+		wp_send_json_error(__('Invalid taxonomy.', 'woocommerce'), 400);
+	}
+
+	$names = json_decode($namesRaw, true);
+	if ( ! is_array($names) ) $names = [];
+
+	// Build a lookup of existing names (case-insensitive)
+	$existing = get_terms([
+		'taxonomy'   => $taxonomy,
+		'hide_empty' => false,
+		'fields'     => 'all',
+		'number'     => 0,
+	]);
+
+	$by_lower_name = [];
+	if ( ! is_wp_error($existing) ) {
+		foreach ($existing as $t) {
+			$by_lower_name[mb_strtolower($t->name)] = $t;
+		}
+	}
+
+	$created_or_found = [];
+
+	foreach ($names as $name) {
+		$name = trim(wp_strip_all_tags($name));
+		if ($name === '') continue;
+
+		$key = mb_strtolower($name);
+
+		if ( isset($by_lower_name[$key]) ) {
+			$t = $by_lower_name[$key];
+			$created_or_found[] = ['slug' => $t->slug, 'name' => $t->name];
+			continue;
+		}
+
+		// Not found (case-insensitive) → create
+		$ins = wp_insert_term($name, $taxonomy);
+		if ( is_wp_error($ins) ) {
+			// If "term_exists", return that term instead of failing
+			if ( $ins->get_error_code() === 'term_exists' ) {
+				$tid = (int) $ins->get_error_data();
+				$t   = get_term($tid, $taxonomy);
+				if ($t && ! is_wp_error($t)) {
+					$by_lower_name[$key] = $t;
+					$created_or_found[]  = ['slug' => $t->slug, 'name' => $t->name];
+				}
+			}
+			// else: skip silently; or collect errors if you want to alert.
+			continue;
+		}
+
+		$tid = (int) ($ins['term_id'] ?? 0);
+		$t   = $tid ? get_term($tid, $taxonomy) : null;
+		if ($t && ! is_wp_error($t)) {
+			$by_lower_name[$key] = $t;
+			$created_or_found[]  = ['slug' => $t->slug, 'name' => $t->name];
+		}
+	}
+
+	wp_send_json_success(['terms' => $created_or_found]);
+});
+
 
 // Ensure WooCommerce's SelectWoo is available on product edit screens
 add_action('admin_enqueue_scripts', function ($hook) {
