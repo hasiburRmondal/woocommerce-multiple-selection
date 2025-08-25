@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.9
+ * Version: 2.7.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1930,21 +1930,172 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
 }, 9, 2);
 
 
+// 
 /**
- * Ensure public line item meta (Quantity, Nic Strength, First/Second Flavor, …)
- * shows in emails and PDF invoices, even if that template doesn’t call
- * wc_display_item_meta() by itself.
+ * Make item meta show up in:
+ *  - WP Overnight (WPO) PDF Invoices & Packing Slips
+ *  - WebToffee (WT/WF) PDF Invoices & Packing Slips
+ * Uses the plugins' hooks; falls back to appending under the item name only for PDFs.
  */
-add_action( 'woocommerce_order_item_meta_end', function( $item_id, $item, $order, $plain_text ) {
-    // Run in email templates or common PDF invoice contexts only
-    $in_email = did_action( 'woocommerce_email_header' ) || did_action( 'woocommerce_email_before_order_table' );
-    $in_pdf   = defined( 'WPO_WCPDF_VERSION' ) || class_exists( 'WPO\WC\PDF_Invoices\Documents\Invoice' ) || class_exists( 'WooCommerce_PDF_Invoices' );
 
-    if ( $in_email || $in_pdf ) {
-        // This prints all non-underscore meta (your saved labels)
-        wc_display_item_meta( $item );
-    }
-}, 10, 4 );
+/* ---------- Helpers ---------- */
+
+if ( ! function_exists( 'ms_build_public_meta_rows' ) ) {
+	function ms_build_public_meta_rows( WC_Order_Item $item ): array {
+		$out = [];
+
+		// If you already saved public meta (Quantity, Nic Strength, First/Second Flavor, …),
+		// just read and reuse them so labels match everywhere.
+		$known_labels = array(
+			'Quantity',
+			'Nic Strength',
+			'First Flavor',
+			'Second Flavor',
+			'Third Flavor',
+			'Fourth Flavor',
+			'Fifth Flavor',
+			'Sixth Flavor',
+			'Seventh Flavor',
+			'Eighth Flavor',
+			'Ninth Flavor',
+			'Tenth Flavor',
+		);
+
+		foreach ( $item->get_meta_data() as $meta ) {
+			$key = $meta->key;
+			if ( ! $key || $key[0] === '_' ) {
+				continue; // hidden
+			}
+			if ( in_array( $key, $known_labels, true ) ) {
+				$val   = wc_clean( wp_strip_all_tags( (string) $meta->value ) );
+				$out[] = array( 'label' => $key, 'value' => $val );
+			}
+		}
+
+		// If (for some reason) those public keys are absent, derive from _custom_selection_data
+		if ( empty( $out ) ) {
+			$custom     = $item->get_meta( '_custom_selection_data' );
+			$product_id = $item->get_product_id();
+			if ( is_array( $custom ) ) {
+				$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+				if ( is_array( $quantities ) && isset( $custom['key'], $quantities[ $custom['key'] ]['title'] ) ) {
+					$out[] = array( 'label' => 'Quantity', 'value' => (string) $quantities[ $custom['key'] ]['title'] );
+				}
+				if ( ! empty( $custom['flavors'][0] ) ) {
+					if ( function_exists( 'ms_split_flavor_name' ) ) {
+						$first = ms_split_flavor_name( $product_id, $custom['flavors'][0] );
+						if ( ! empty( $first['suffix'] ) ) {
+							$out[] = array( 'label' => 'Nic Strength', 'value' => (string) $first['suffix'] );
+						}
+					}
+				}
+				$labels = array( 'First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth' );
+				foreach ( (array) ( $custom['flavors'] ?? [] ) as $i => $slug ) {
+					if ( function_exists( 'ms_split_flavor_name' ) ) {
+						$parts = ms_split_flavor_name( $product_id, $slug );
+						$out[] = array(
+							'label' => ( $labels[ $i ] ?? ( ( $i + 1 ) . 'th' ) ) . ' Flavor',
+							'value' => (string) $parts['prefix'],
+						);
+					}
+				}
+			}
+		}
+
+		return $out;
+	}
+}
+
+/* ---------- WP Overnight (WPO) ---------- */
+/* 1) Print the meta block in the PDF (for templates that don’t show it) */
+add_action( 'wpo_wcpdf_after_item_meta', function( ...$args ) {
+	// Signature drift across versions: $template_type, $item, $order OR $item, $order
+	$item = null;
+	foreach ( $args as $arg ) {
+		if ( $arg instanceof WC_Order_Item ) { $item = $arg; break; }
+	}
+	if ( ! $item instanceof WC_Order_Item ) return;
+
+	// Prefer Woo’s printer if available
+	if ( function_exists( 'wc_display_item_meta' ) ) {
+		wc_display_item_meta( $item );
+		return;
+	}
+
+	// Fallback (rare): render rows ourselves
+	$rows = ms_build_public_meta_rows( $item );
+	if ( empty( $rows ) ) return;
+
+	echo '<table class="item-meta"><tbody>';
+	foreach ( $rows as $r ) {
+		echo '<tr><th style="text-align:left;">' . esc_html( rtrim( $r['label'], ':' ) ) . ':</th><td>' . esc_html( $r['value'] ) . '</td></tr>';
+	}
+	echo '</tbody></table>';
+}, 10 );
+
+/* 2) Some WPO templates use a filter – inject plain text there too */
+add_filter( 'wpo_wcpdf_item_meta', function( $html, $item, $order = null ) {
+	ob_start();
+	wc_display_item_meta( $item );
+	$extra = trim( ob_get_clean() );
+	return $html . $extra;
+}, 10, 3 );
+
+/* ---------- WebToffee (WT/WF) ---------- */
+/* Newer prefix `wt_`, legacy `wf_` both covered. These filters expect an array of rows. */
+$ms_wt_filter = static function( $meta_rows, $item, $product, $order ) {
+	$rows = ms_build_public_meta_rows( $item );
+	// Convert to the plugin’s expected shape if needed (label/value pairs are usually fine).
+	foreach ( $rows as $r ) {
+		$meta_rows[] = array(
+			'label' => $r['label'],
+			'value' => $r['value'],
+		);
+	}
+	return $meta_rows;
+};
+
+add_filter( 'wt_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee new
+add_filter( 'wf_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee legacy
+
+/* Also try their print hooks (some templates don’t use the alter filter) */
+$ms_wt_action = static function( $item, $product = null, $order = null ) {
+	if ( function_exists( 'wc_display_item_meta' ) ) wc_display_item_meta( $item );
+};
+add_action( 'wt_pklist_after_item_meta', $ms_wt_action, 10, 3 );
+add_action( 'wf_pklist_after_item_meta', $ms_wt_action, 10, 3 );
+
+/* ---------- Last-resort fallback for PDFs only: append under item name ---------- */
+add_filter( 'woocommerce_order_item_get_name', function( $name, $order_item ) {
+	if ( ! $order_item instanceof WC_Order_Item_Product ) return $name;
+
+	// Only in PDF contexts (WPO/WebToffee), not on web pages or admin edit list.
+	$in_pdf = (
+		defined( 'WPO_WCPDF_VERSION' ) ||
+		class_exists( 'WPO\WC\PDF_Invoices\Documents\Invoice' ) ||
+		function_exists( 'wt_pklist' ) ||
+		function_exists( 'wf_pklist' )
+	);
+	if ( ! $in_pdf ) return $name;
+
+	// Prevent double-append
+	static $done = [];
+	$iid = $order_item->get_id();
+	if ( isset( $done[ $iid ] ) ) return $name;
+	$done[ $iid ] = true;
+
+	$rows = ms_build_public_meta_rows( $order_item );
+	if ( empty( $rows ) ) return $name;
+
+	$block = '<div class="ms-after-name" style="font-size:11px;line-height:1.35;margin-top:2px;">';
+	foreach ( $rows as $r ) {
+		$block .= '<div><strong>' . esc_html( rtrim( $r['label'], ':' ) ) . ':</strong> ' . esc_html( $r['value'] ) . '</div>';
+	}
+	$block .= '</div>';
+
+	return $name . $block;
+}, 20, 2 );
+
 
 
 
