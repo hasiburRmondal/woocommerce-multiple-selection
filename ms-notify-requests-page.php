@@ -1,20 +1,6 @@
 <?php
 if (!defined('ABSPATH')) exit;
 
-/**
- * Admin Menu for Notify Requests
- */
-add_action('admin_menu', function () {
-    add_submenu_page(
-        'wmsp-type',
-        __('Notify Me Requests', 'woocommerce-multiple-selection'),
-        __('Notify Requests', 'woocommerce-multiple-selection'),
-        'manage_woocommerce',
-        'ms-notify-requests',
-        'ms_render_notify_requests_page'
-    );
-});
-
 // Submenu: Flavor Sales Report
 function notify_requests() {
     add_submenu_page(
