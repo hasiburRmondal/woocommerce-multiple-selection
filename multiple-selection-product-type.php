@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.1
+ * Version: 2.6.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.1' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.2' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -183,7 +183,7 @@ function register_wms_licence() {
         'ms_wms_licence_page_screen'
     );
 }
-add_action('admin_menu', 'register_wms_licence', 11); // later
+add_action('admin_menu', 'register_wms_licence', 12); // later
 
 // Optional: main page screen (can be a simple intro or redirect to Licence)
 if (!function_exists('ms_wmsp_type_page_screen')) {
