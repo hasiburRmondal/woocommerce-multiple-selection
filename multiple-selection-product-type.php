@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.9
+ * Version: 2.6.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -170,17 +170,20 @@ add_action('admin_menu', function () {
         'dashicons-products',                                 // Icon
         56                                                    // Position (near WooCommerce)
     );
-
-    // Submenu: WMS Licence (token settings)
-    add_submenu_page(
-        'wmsp-type',                                          // Parent slug (top-level above)
-        __('WMS Licence', 'woocommerce-multiple-selection'),  // Page title
-        __('WMS Licence', 'woocommerce-multiple-selection'),  // Menu title
-        'manage_options',                                     // Capability
-        'wms-licence',                                        // Submenu slug
-        'ms_wms_licence_page_screen'                          // Callback
-    );
 });
+
+// Submenu: WMS Licence
+function register_wms_licence() {
+    add_submenu_page(
+        'wmsp-type',
+        __('WMS Licence', 'woocommerce-multiple-selection'),
+        __('WMS Licence', 'woocommerce-multiple-selection'),
+        'manage_options',
+        'wms-licence',
+        'ms_wms_licence_page_screen'
+    );
+}
+add_action('admin_menu', 'register_wms_licence', 11); // later
 
 // Optional: main page screen (can be a simple intro or redirect to Licence)
 if (!function_exists('ms_wmsp_type_page_screen')) {

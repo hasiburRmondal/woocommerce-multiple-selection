@@ -30,8 +30,8 @@ function ms_get_flavor_status($stock_qty) {
     }
 }
 
-// Add admin menu
-add_action('admin_menu', function() {
+// Submenu: Flavor Stock Report
+function register_stock_report() {
     add_submenu_page(
         'wmsp-type',
         __('Flavor Stock Report', 'woocommerce-multiple-selection'),
@@ -40,7 +40,8 @@ add_action('admin_menu', function() {
         'ms-flavor-stock-report',
         'ms_flavor_stock_report_admin_page'
     );
-});
+}
+add_action('admin_menu', 'register_stock_report', 9); // default
 
 function ms_flavor_stock_report_admin_page() {
     $paged     = isset($_GET['paged']) ? max(1, intval($_GET['paged'])) : 1;

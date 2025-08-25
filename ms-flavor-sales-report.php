@@ -15,8 +15,8 @@ if (!function_exists('ms_extract_strength_from_flavor')) {
     }
 }
 
-// Add admin menu
-add_action('admin_menu', function() {
+// Submenu: Flavor Sales Report
+function register_sales_report() {
     add_submenu_page(
         'wmsp-type',
         __('Flavor Sales Report', 'woocommerce-multiple-selection'),
@@ -25,7 +25,8 @@ add_action('admin_menu', function() {
         'ms-flavor-sales-report',
         'ms_flavor_sales_report_admin_page'
     );
-});
+}
+add_action('admin_menu', 'register_sales_report', 8); // earlier
 
 function ms_flavor_sales_report_admin_page() {
     // Date filters
