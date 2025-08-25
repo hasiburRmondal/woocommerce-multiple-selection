@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.3
+ * Version: 2.6.4
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.3' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.4' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2221,7 +2221,7 @@ function ms_notify_me_email() {
 		);
 	}
 
-	$admin_email = get_option( 'admin_email' ) ?: 'sales@thevapersworld.com';
+	$admin_email = get_option( 'admin_email' );
 	$subject     = "Notify Me Request - {$product_title}";
 	$body        = wp_kses_post(
 		"
@@ -2233,7 +2233,7 @@ function ms_notify_me_email() {
 	);
 	$headers     = array(
 		'Content-Type: text/html; charset=UTF-8',
-		'From: The Vapers World <sales@thevapersworld.com>',
+		'From: ' . get_bloginfo('name') . ' <' . trim($admin_email) . '>',
 	);
 
 	$sent = wp_mail( $admin_email, $subject, $body, $headers );

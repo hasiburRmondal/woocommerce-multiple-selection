@@ -34,7 +34,7 @@ function ms_send_low_stock_email($rows, $context = 'Update') {
     $subject = 'Low Stock Alert - Flavor ' . $context;
     $headers = [
     'Content-Type: text/html; charset=UTF-8',
-    'From: The Vapers World <sales@thevapersworld.com>'
+    'From: ' . get_bloginfo('name') . ' <' . trim($admin_email) . '>',
 ];
 
 
