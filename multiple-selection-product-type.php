@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.6.6
+ * Version: 2.6.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.6.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1735,36 +1735,40 @@ add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $car
 }, 20, 4 );
 
 // Save human-visible meta so Woo app & 3rd-party dashboards show the details.
-// add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
-// 	if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
+// Save human-visible meta so PDFs / emails / My Account show details.
+add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values ) {
+    if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
 
-// 	$custom = $values['custom_selection_data'];
-// 	$product_id = $values['product_id'];
+    $custom      = $values['custom_selection_data'];
+    $product_id  = $values['product_id'];
+    $quantities  = get_post_meta($product_id, '_custom_quantity_data', true);
+    if ( ! is_array($quantities) ) $quantities = array();
 
-// 	$quantities = get_post_meta($product_id, '_custom_quantity_data', true);
-// 	if ( ! is_array($quantities) ) $quantities = array();
-// 	if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
-// 		$item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
-// 	}
+    // Quantity title
+    if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
+        $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
+    }
 
-// 	if ( ! empty($custom['flavors'][0]) ) {
-// 		$first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
-// 		if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
-// 			$item->add_meta_data('Nic Strength', $first['suffix'], true);
-// 		}
-// 	}
+    // Nic Strength (from first flavor suffix when split mode)
+    if ( ! empty($custom['flavors'][0]) ) {
+        $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+        if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
+            $item->add_meta_data('Nic Strength', $first['suffix'], true);
+        }
+    }
 
-// 	$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
-// 	if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
-// 		foreach ($custom['flavors'] as $i => $slug) {
-// 			$parts = ms_split_flavor_name($product_id, $slug);
-// 			$label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
-// 			if ( ! $item->get_meta($label, true) ) {
-// 				$item->add_meta_data($label, $parts['prefix'], true);
-// 			}
-// 		}
-// 	}
-// }, 12, 4);
+    // First..Tenth Flavor (prefix names)
+    $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+    if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
+        foreach ($custom['flavors'] as $i => $slug) {
+            $parts = ms_split_flavor_name($product_id, $slug);
+            $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+            if ( ! $item->get_meta($label, true) ) {
+                $item->add_meta_data($label, $parts['prefix'], true);
+            }
+        }
+    }
+}, 12, 3);
 
 /**
  * Make Woo REST /orders include our Multiple Selection details so the Woo mobile app shows them.
