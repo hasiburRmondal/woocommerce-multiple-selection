@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.5.6
+ * Version: 2.5.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.5.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -549,6 +549,7 @@ add_action( 'woocommerce_product_data_panels', function() {
 				<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
 			</tr>`;
 			$('#quantity-repeater tbody').append(row);
+			msInitQuantitySortable(); // ensure sortable after add
 		}
 		function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
 			const flavorOptions = <?php echo wp_json_encode( array_map( function( $flavor_term ) {
@@ -573,7 +574,6 @@ add_action( 'woocommerce_product_data_panels', function() {
 		$(document).on('click', '.add_flavor_row', function() { addFlavorRow(); });
 		$(document).on('click', '.remove_row', function() { $(this).closest('tr').remove(); });
 
-		// Make tables sortable
 		// Make flavor rows sortable by drag handle
 		function msInitFlavorSortable() {
 		const $tb = jQuery('#flavor-repeater tbody');
@@ -600,8 +600,34 @@ add_action( 'woocommerce_product_data_panels', function() {
 
 		// Refresh sortable after dynamic row adds/import
 		jQuery(document).on('click', '.add_flavor_row', msInitFlavorSortable);
-		jQuery(document).on('click', '.add_quantity_row', msInitFlavorSortable);
 		jQuery(document).on('click', '#process-flavor-select', msInitFlavorSortable);
+
+		// Make quantity rows sortable by drag handle
+		function msInitQuantitySortable() {
+		const $tb = jQuery('#quantity-repeater tbody');
+
+		function fixHelper(e, ui) {
+			ui.children().each(function(){ jQuery(this).width(jQuery(this).width()); });
+			return ui;
+		}
+
+		if ($tb.data('ui-sortable')) {
+			$tb.sortable('refresh');
+		} else {
+			$tb.sortable({
+			handle: '.ms-row-handle',
+			helper: fixHelper,
+			containment: 'parent',
+			axis: 'y',
+			tolerance: 'pointer'
+			});
+		}
+		}
+		msInitQuantitySortable();
+
+		// Re-init on dynamic changes if you add rows elsewhere, e.g.:
+		jQuery(document).on('click', '.add_quantity_row', msInitQuantitySortable);
+
 
 
 		$('form').on('submit', function(){
@@ -705,6 +731,11 @@ add_action( 'woocommerce_product_data_panels', function() {
 .ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
 .ms-row-handle:hover { opacity:1; }
 #flavor-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
+
+#quantity-repeater .ms-drag { width:28px; text-align:center; }
+.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
+.ms-row-handle:hover { opacity:1; }
+#quantity-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
 
 </style>
 
