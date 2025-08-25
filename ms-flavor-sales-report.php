@@ -18,9 +18,9 @@ if (!function_exists('ms_extract_strength_from_flavor')) {
 // Add admin menu
 add_action('admin_menu', function() {
     add_submenu_page(
-        'woocommerce',
-        __('Flavor Sales Report', 'woocommerce'),
-        __('Flavor Sales Report', 'woocommerce'),
+        'wmsp-type',
+        __('Flavor Sales Report', 'woocommerce-multiple-selection'),
+        __('Flavor Sales Report', 'woocommerce-multiple-selection'),
         'manage_woocommerce',
         'ms-flavor-sales-report',
         'ms_flavor_sales_report_admin_page'

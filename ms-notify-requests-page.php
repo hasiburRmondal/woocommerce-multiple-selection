@@ -6,9 +6,9 @@ if (!defined('ABSPATH')) exit;
  */
 add_action('admin_menu', function () {
     add_submenu_page(
-        'woocommerce',
-        __('Notify Me Requests', 'woocommerce'),
-        __('Notify Requests', 'woocommerce'),
+        'wmsp-type',
+        __('Notify Me Requests', 'woocommerce-multiple-selection'),
+        __('Notify Requests', 'woocommerce-multiple-selection'),
         'manage_woocommerce',
         'ms-notify-requests',
         'ms_render_notify_requests_page'

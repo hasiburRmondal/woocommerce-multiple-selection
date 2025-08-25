@@ -33,9 +33,9 @@ function ms_get_flavor_status($stock_qty) {
 // Add admin menu
 add_action('admin_menu', function() {
     add_submenu_page(
-        'woocommerce',
-        __('Flavor Stock Report', 'woocommerce'),
-        __('Flavor Stock Report', 'woocommerce'),
+        'wmsp-type',
+        __('Flavor Stock Report', 'woocommerce-multiple-selection'),
+        __('Flavor Stock Report', 'woocommerce-multiple-selection'),
         'manage_woocommerce',
         'ms-flavor-stock-report',
         'ms_flavor_stock_report_admin_page'
