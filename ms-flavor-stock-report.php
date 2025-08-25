@@ -41,7 +41,7 @@ function register_stock_report() {
         'ms_flavor_stock_report_admin_page'
     );
 }
-add_action('admin_menu', 'register_stock_report', 10); // default
+add_action('admin_menu', 'register_stock_report', 11); // default
 
 function ms_flavor_stock_report_admin_page() {
     $paged     = isset($_GET['paged']) ? max(1, intval($_GET['paged'])) : 1;

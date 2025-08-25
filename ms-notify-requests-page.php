@@ -12,7 +12,7 @@ function notify_requests() {
         'ms_render_notify_requests_page'
     );
 }
-add_action('admin_menu', 'notify_requests', 11); // default
+add_action('admin_menu', 'notify_requests', 12); // default
 
 /**
  * Render Notify Requests Page

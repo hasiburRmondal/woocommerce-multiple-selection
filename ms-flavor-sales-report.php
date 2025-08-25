@@ -26,7 +26,7 @@ function register_sales_report() {
         'ms_flavor_sales_report_admin_page'
     );
 }
-add_action('admin_menu', 'register_sales_report', 9); // earlier
+add_action('admin_menu', 'register_sales_report', 10); // earlier
 
 function ms_flavor_sales_report_admin_page() {
     // Date filters
