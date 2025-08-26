@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.8.0
+ * Version: 2.8.1
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.0' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.1' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1238,6 +1238,28 @@ add_action( 'woocommerce_single_product_summary', function() {
 		const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
 		let selectedQuantityKey = null;
 
+		// === AUTO-SELECT HELPERS (only for single quantity mode) ===
+		const singleQuantityMode = $('.qty-tab').length === 1;
+
+		function firstValidSlug(list) {
+		for (const f of list) {
+			const stock = parseInt(f.stock, 10) || 0;
+			const bbo   = String(f.buy_back_order) === 'yes';
+			if (stock > 0 || bbo) return f.flavor;
+		}
+		return list.length ? list[0].flavor : '';
+		}
+
+		function autoSelectFlavor1From(list) {
+		const $sel = $('#flavor-select-0');
+		if (!$sel.length) return;
+		if (!$sel.val()) {
+			const slug = firstValidSlug(list);
+			if (slug) $sel.val(slug).trigger('change');
+		}
+		}
+
+
 		function populateFlavors(pieces) {
 			$('#flavor-dropdowns').empty();
 
@@ -1279,6 +1301,8 @@ add_action( 'woocommerce_single_product_summary', function() {
 							</div>
 						`);
 					}
+					// ---- Case B: only one quantity option + split mode → auto-pick Flavor 1 for that strength
+					if (singleQuantityMode) autoSelectFlavor1From(matchingFlavors);   // <-- add
 				});
 			} else {
 				$('#flavor-dropdowns').append('<p><strong><?php echo esc_js( 'Select Flavor:' ); ?></strong></p>');
@@ -1299,6 +1323,8 @@ add_action( 'woocommerce_single_product_summary', function() {
 						</div>
 					`);
 				}
+				  // ---- Case A: only one quantity option → auto-pick Flavor 1
+  				if (singleQuantityMode) autoSelectFlavor1From(flavors);   // <-- add
 			}
 		}
 
