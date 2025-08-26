@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.7.6
+ * Version: 2.7.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1952,127 +1952,127 @@ add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_i
  * - De‑dupes across all hooks/templates
  */
 
-if ( ! function_exists('ms_build_public_meta_rows') ) {
-	function ms_build_public_meta_rows( WC_Order_Item $item ): array {
-		$out = [];
+// if ( ! function_exists('ms_build_public_meta_rows') ) {
+// 	function ms_build_public_meta_rows( WC_Order_Item $item ): array {
+// 		$out = [];
 
-		// Prefer the public keys you already save
-		$known_labels = array(
-			'Quantity','Nic Strength',
-			'First Flavor','Second Flavor','Third Flavor','Fourth Flavor','Fifth Flavor',
-			'Sixth Flavor','Seventh Flavor','Eighth Flavor','Ninth Flavor','Tenth Flavor',
-		);
+// 		// Prefer the public keys you already save
+// 		$known_labels = array(
+// 			'Quantity','Nic Strength',
+// 			'First Flavor','Second Flavor','Third Flavor','Fourth Flavor','Fifth Flavor',
+// 			'Sixth Flavor','Seventh Flavor','Eighth Flavor','Ninth Flavor','Tenth Flavor',
+// 		);
 
-		foreach ( $item->get_meta_data() as $meta ) {
-			$key = $meta->key;
-			if ( ! $key || $key[0] === '_' ) continue;
-			if ( in_array( $key, $known_labels, true ) ) {
-				$val   = wc_clean( wp_strip_all_tags( (string) $meta->value ) );
-				$out[] = array( 'label' => $key, 'value' => $val );
-			}
-		}
+// 		foreach ( $item->get_meta_data() as $meta ) {
+// 			$key = $meta->key;
+// 			if ( ! $key || $key[0] === '_' ) continue;
+// 			if ( in_array( $key, $known_labels, true ) ) {
+// 				$val   = wc_clean( wp_strip_all_tags( (string) $meta->value ) );
+// 				$out[] = array( 'label' => $key, 'value' => $val );
+// 			}
+// 		}
 
-		// If those keys are missing, derive from _custom_selection_data
-		if ( empty( $out ) ) {
-			$custom     = $item->get_meta( '_custom_selection_data' );
-			$product_id = $item->get_product_id();
-			if ( is_array( $custom ) ) {
-				$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
-				if ( is_array( $quantities ) && isset( $custom['key'], $quantities[ $custom['key'] ]['title'] ) ) {
-					$out[] = array( 'label' => 'Quantity', 'value' => (string) $quantities[ $custom['key'] ]['title'] );
-				}
-				if ( ! empty( $custom['flavors'][0] ) && function_exists('ms_split_flavor_name') ) {
-					$first = ms_split_flavor_name( $product_id, $custom['flavors'][0] );
-					if ( ! empty( $first['suffix'] ) ) $out[] = array( 'label' => 'Nic Strength', 'value' => (string) $first['suffix'] );
-				}
-				$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
-				foreach ( (array) ($custom['flavors'] ?? []) as $i => $slug ) {
-					if ( ! function_exists('ms_split_flavor_name') ) break;
-					$parts = ms_split_flavor_name( $product_id, $slug );
-					$out[] = array(
-						'label' => ( $labels[$i] ?? (($i+1).'th') ) . ' Flavor',
-						'value' => (string) $parts['prefix'],
-					);
-				}
-			}
-		}
-		return $out;
-	}
-}
+// 		// If those keys are missing, derive from _custom_selection_data
+// 		if ( empty( $out ) ) {
+// 			$custom     = $item->get_meta( '_custom_selection_data' );
+// 			$product_id = $item->get_product_id();
+// 			if ( is_array( $custom ) ) {
+// 				$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+// 				if ( is_array( $quantities ) && isset( $custom['key'], $quantities[ $custom['key'] ]['title'] ) ) {
+// 					$out[] = array( 'label' => 'Quantity', 'value' => (string) $quantities[ $custom['key'] ]['title'] );
+// 				}
+// 				if ( ! empty( $custom['flavors'][0] ) && function_exists('ms_split_flavor_name') ) {
+// 					$first = ms_split_flavor_name( $product_id, $custom['flavors'][0] );
+// 					if ( ! empty( $first['suffix'] ) ) $out[] = array( 'label' => 'Nic Strength', 'value' => (string) $first['suffix'] );
+// 				}
+// 				$labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+// 				foreach ( (array) ($custom['flavors'] ?? []) as $i => $slug ) {
+// 					if ( ! function_exists('ms_split_flavor_name') ) break;
+// 					$parts = ms_split_flavor_name( $product_id, $slug );
+// 					$out[] = array(
+// 						'label' => ( $labels[$i] ?? (($i+1).'th') ) . ' Flavor',
+// 						'value' => (string) $parts['prefix'],
+// 					);
+// 				}
+// 			}
+// 		}
+// 		return $out;
+// 	}
+// }
 
-/** simple per-request registry so we never print twice for the same item */
-if ( ! function_exists('ms_pdf_registry_mark') ) {
-	function ms_pdf_registry_mark( $item_id ) {
-		static $printed = [];
-		$already = ! empty( $printed[ $item_id ] );
-		$printed[ $item_id ] = true;
-		return $already; // true => we already printed somewhere
-	}
-}
+// /** simple per-request registry so we never print twice for the same item */
+// if ( ! function_exists('ms_pdf_registry_mark') ) {
+// 	function ms_pdf_registry_mark( $item_id ) {
+// 		static $printed = [];
+// 		$already = ! empty( $printed[ $item_id ] );
+// 		$printed[ $item_id ] = true;
+// 		return $already; // true => we already printed somewhere
+// 	}
+// }
 
-/* ===================== WP Overnight (WPO) ===================== */
-/* Use only the filter (not the action) and append nothing if it’s already there */
+// /* ===================== WP Overnight (WPO) ===================== */
+// /* Use only the filter (not the action) and append nothing if it’s already there */
 
-add_filter( 'wpo_wcpdf_item_meta', function( $html, $item, $order = null ) {
-    if ( ms_pdf_registry_mark( $item->get_id() ) ) return $html;
+// add_filter( 'wpo_wcpdf_item_meta', function( $html, $item, $order = null ) {
+//     if ( ms_pdf_registry_mark( $item->get_id() ) ) return $html;
 
-    $product = $item->get_product();
-    if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $html;
+//     $product = $item->get_product();
+//     if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $html;
 
-    ob_start();
-    if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
-    $woo = trim( ob_get_clean() );
+//     ob_start();
+//     if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
+//     $woo = trim( ob_get_clean() );
 
-    if ( $woo !== '' ) {
-        return $html . $woo; // let Woo output once
-    }
+//     if ( $woo !== '' ) {
+//         return $html . $woo; // let Woo output once
+//     }
 
-    $rows = ms_build_public_meta_rows( $item );
-    if ( empty( $rows ) ) return $html;
+//     $rows = ms_build_public_meta_rows( $item );
+//     if ( empty( $rows ) ) return $html;
 
-    ob_start();
-    echo '<table class="item-meta"><tbody>';
-    foreach ( $rows as $r ) {
-        echo '<tr><th style="text-align:left;">' . esc_html( rtrim( $r['label'], ':' ) ) . ':</th><td>' . esc_html( $r['value'] ) . '</td></tr>';
-    }
-    echo '</tbody></table>';
-    return $html + ob_get_clean();
-}, 10, 3 );
+//     ob_start();
+//     echo '<table class="item-meta"><tbody>';
+//     foreach ( $rows as $r ) {
+//         echo '<tr><th style="text-align:left;">' . esc_html( rtrim( $r['label'], ':' ) ) . ':</th><td>' . esc_html( $r['value'] ) . '</td></tr>';
+//     }
+//     echo '</tbody></table>';
+//     return $html + ob_get_clean();
+// }, 10, 3 );
 
 
-/* ===================== WebToffee (WT/WF) ===================== */
-/* Inject only the labels that are NOT already present */
+// /* ===================== WebToffee (WT/WF) ===================== */
+// /* Inject only the labels that are NOT already present */
 
-$ms_wt_filter = static function( $meta_rows, $item, $product, $order ) {
-    if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $meta_rows;
+// $ms_wt_filter = static function( $meta_rows, $item, $product, $order ) {
+//     if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $meta_rows;
 
-    $have = [];
-    foreach ( (array) $meta_rows as $r ) {
-        if ( isset( $r['label'] ) ) $have[ mb_strtolower( trim( rtrim( (string) $r['label'], ':' ) ) ) ] = true;
-    }
+//     $have = [];
+//     foreach ( (array) $meta_rows as $r ) {
+//         if ( isset( $r['label'] ) ) $have[ mb_strtolower( trim( rtrim( (string) $r['label'], ':' ) ) ) ] = true;
+//     }
 
-    $new = ms_build_public_meta_rows( $item );
-    foreach ( $new as $r ) {
-        $label_key = mb_strtolower( trim( rtrim( $r['label'], ':' ) ) );
-        if ( isset( $have[ $label_key ] ) ) continue;
-        $meta_rows[] = array( 'label' => $r['label'], 'value' => $r['value'] );
-        $have[ $label_key ] = true;
-    }
+//     $new = ms_build_public_meta_rows( $item );
+//     foreach ( $new as $r ) {
+//         $label_key = mb_strtolower( trim( rtrim( $r['label'], ':' ) ) );
+//         if ( isset( $have[ $label_key ] ) ) continue;
+//         $meta_rows[] = array( 'label' => $r['label'], 'value' => $r['value'] );
+//         $have[ $label_key ] = true;
+//     }
 
-    ms_pdf_registry_mark( $item->get_id() );
-    return $meta_rows;
-};
+//     ms_pdf_registry_mark( $item->get_id() );
+//     return $meta_rows;
+// };
 
-add_filter( 'wt_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (new)
-add_filter( 'wf_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (legacy)
+// add_filter( 'wt_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (new)
+// add_filter( 'wf_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (legacy)
 
-/* As a last fallback (rare WT templates), print once via their action only if nothing printed */
-$ms_wt_action = static function( $item, $product = null, $order = null ) {
-	if ( ms_pdf_registry_mark( $item->get_id() ) ) return; // already handled
-	if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
-};
-add_action( 'wt_pklist_after_item_meta', $ms_wt_action, 10, 3 );
-add_action( 'wf_pklist_after_item_meta', $ms_wt_action, 10, 3 );
+// /* As a last fallback (rare WT templates), print once via their action only if nothing printed */
+// $ms_wt_action = static function( $item, $product = null, $order = null ) {
+// 	if ( ms_pdf_registry_mark( $item->get_id() ) ) return; // already handled
+// 	if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
+// };
+// add_action( 'wt_pklist_after_item_meta', $ms_wt_action, 10, 3 );
+// add_action( 'wf_pklist_after_item_meta', $ms_wt_action, 10, 3 );
 
 /* ===================== Final fallback: append under item name ONLY in PDFs ===================== */
 /* ===================== Final fallback: append under item name ONLY in PDFs (multiple_selection only) ===================== */
