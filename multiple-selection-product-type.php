@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.7.3
+ * Version: 2.7.4
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.3' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.4' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1884,12 +1884,30 @@ add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_i
  * Show flavors with SKU under order items (kept from original)
  */
 add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
-    // Only on the two Woo admin edit screens; nowhere else (prevents PDF output)
+    // Admin order pages only
     if ( ! is_admin() || ! function_exists('get_current_screen') ) return;
     $screen = get_current_screen();
-    $allowed = array('shop_order', 'woocommerce_page_wc-orders', 'woocommerce_page_wc-orders--edit');
+    $allowed = array('shop_order','woocommerce_page_wc-orders','woocommerce_page_wc-orders--edit');
     if ( ! $screen || ! in_array($screen->id, $allowed, true) ) return;
 
+    // Only for our custom product type
+    $product = $item->get_product();
+    if ( ! $product || $product->get_type() !== 'multiple_selection' ) return;
+
+    // If Woo will already show our public meta, don't print our custom table.
+    $known_labels = array(
+        'Quantity','Nic Strength',
+        'First Flavor','Second Flavor','Third Flavor','Fourth Flavor','Fifth Flavor',
+        'Sixth Flavor','Seventh Flavor','Eighth Flavor','Ninth Flavor','Tenth Flavor',
+    );
+    foreach ( $item->get_meta_data() as $m ) {
+        $k = $m->key ?? '';
+        if ( $k !== '' && $k[0] !== '_' && in_array($k, $known_labels, true) ) {
+            return; // public keys exist → let Woo render them once
+        }
+    }
+
+    // Otherwise render one clean block (derived from _custom_selection_data)
     $custom_data = $item->get_meta('_custom_selection_data');
     if ( ! $custom_data ) return;
 
@@ -1899,12 +1917,10 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
 
     $rows = [];
 
-    // Quantity title (e.g., "3pc")
     if ( isset($custom_data['key'], $quantities[$custom_data['key']]['title']) ) {
         $rows[] = ['label' => __('Quantity','woocommerce'), 'value' => $quantities[$custom_data['key']]['title']];
     }
 
-    // Nic Strength from first flavor suffix (if split mode naming)
     if ( ! empty($custom_data['flavors'][0]) ) {
         $first = ms_split_flavor_name($product_id, $custom_data['flavors'][0]);
         if ( ! empty($first['suffix']) ) {
@@ -1912,7 +1928,6 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
         }
     }
 
-    // Flavor rows
     $labels = ['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'];
     foreach ( (array) ($custom_data['flavors'] ?? []) as $i => $slug ) {
         $parts = ms_split_flavor_name($product_id, $slug);
@@ -1928,6 +1943,7 @@ add_action('woocommerce_after_order_itemmeta', function($item_id, $item){
     }
     echo '</tbody></table>';
 }, 9, 2);
+
 
 
 // 
@@ -1998,55 +2014,55 @@ if ( ! function_exists('ms_pdf_registry_mark') ) {
 /* Use only the filter (not the action) and append nothing if it’s already there */
 
 add_filter( 'wpo_wcpdf_item_meta', function( $html, $item, $order = null ) {
-	// If something already printed meta in this request for this item, bail.
-	if ( ms_pdf_registry_mark( $item->get_id() ) ) return $html;
+    if ( ms_pdf_registry_mark( $item->get_id() ) ) return $html;
 
-	// Render Woo formatted meta into a buffer
-	ob_start();
-	if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
-	$woo = trim( ob_get_clean() );
+    $product = $item->get_product();
+    if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $html;
 
-	// If Woo already produced HTML, just mark printed and return once.
-	if ( $woo !== '' ) {
-		return $html . $woo;
-	}
+    ob_start();
+    if ( function_exists('wc_display_item_meta') ) wc_display_item_meta( $item );
+    $woo = trim( ob_get_clean() );
 
-	// Otherwise render our rows (rare templates)
-	$rows = ms_build_public_meta_rows( $item );
-	if ( empty( $rows ) ) return $html;
+    if ( $woo !== '' ) {
+        return $html . $woo; // let Woo output once
+    }
 
-	ob_start();
-	echo '<table class="item-meta"><tbody>';
-	foreach ( $rows as $r ) {
-		echo '<tr><th style="text-align:left;">' . esc_html( rtrim( $r['label'], ':' ) ) . ':</th><td>' . esc_html( $r['value'] ) . '</td></tr>';
-	}
-	echo '</tbody></table>';
-	return $html . ob_get_clean();
+    $rows = ms_build_public_meta_rows( $item );
+    if ( empty( $rows ) ) return $html;
+
+    ob_start();
+    echo '<table class="item-meta"><tbody>';
+    foreach ( $rows as $r ) {
+        echo '<tr><th style="text-align:left;">' . esc_html( rtrim( $r['label'], ':' ) ) . ':</th><td>' . esc_html( $r['value'] ) . '</td></tr>';
+    }
+    echo '</tbody></table>';
+    return $html + ob_get_clean();
 }, 10, 3 );
+
 
 /* ===================== WebToffee (WT/WF) ===================== */
 /* Inject only the labels that are NOT already present */
 
 $ms_wt_filter = static function( $meta_rows, $item, $product, $order ) {
-	// Track labels already present (case-insensitive compare on label)
-	$have = [];
-	foreach ( (array) $meta_rows as $r ) {
-		if ( isset( $r['label'] ) ) $have[ mb_strtolower( trim( rtrim( (string) $r['label'], ':' ) ) ) ] = true;
-	}
+    if ( ! $product || $product->get_type() !== 'multiple_selection' ) return $meta_rows;
 
-	$new = ms_build_public_meta_rows( $item );
-	foreach ( $new as $r ) {
-		$label_key = mb_strtolower( trim( rtrim( $r['label'], ':' ) ) );
-		if ( isset( $have[ $label_key ] ) ) continue; // skip duplicates
-		$meta_rows[] = array( 'label' => $r['label'], 'value' => $r['value'] );
-		$have[ $label_key ] = true;
-	}
+    $have = [];
+    foreach ( (array) $meta_rows as $r ) {
+        if ( isset( $r['label'] ) ) $have[ mb_strtolower( trim( rtrim( (string) $r['label'], ':' ) ) ) ] = true;
+    }
 
-	// Mark as printed so our later fallbacks won’t append again
-	ms_pdf_registry_mark( $item->get_id() );
+    $new = ms_build_public_meta_rows( $item );
+    foreach ( $new as $r ) {
+        $label_key = mb_strtolower( trim( rtrim( $r['label'], ':' ) ) );
+        if ( isset( $have[ $label_key ] ) ) continue;
+        $meta_rows[] = array( 'label' => $r['label'], 'value' => $r['value'] );
+        $have[ $label_key ] = true;
+    }
 
-	return $meta_rows;
+    ms_pdf_registry_mark( $item->get_id() );
+    return $meta_rows;
 };
+
 add_filter( 'wt_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (new)
 add_filter( 'wf_pklist_alter_line_item_meta', $ms_wt_filter, 10, 4 ); // WebToffee (legacy)
 
