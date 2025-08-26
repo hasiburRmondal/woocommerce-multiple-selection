@@ -2059,9 +2059,11 @@ add_action( 'wt_pklist_after_item_meta', $ms_wt_action, 10, 3 );
 add_action( 'wf_pklist_after_item_meta', $ms_wt_action, 10, 3 );
 
 /* ===================== Final fallback: append under item name ONLY in PDFs ===================== */
+/* ===================== Final fallback: append under item name ONLY in PDFs (multiple_selection only) ===================== */
 add_filter( 'woocommerce_order_item_get_name', function( $name, $order_item ) {
 	if ( ! $order_item instanceof WC_Order_Item_Product ) return $name;
 
+	// Only run inside PDFs (WPO / WebToffee)
 	$in_pdf = (
 		defined( 'WPO_WCPDF_VERSION' ) ||
 		class_exists( 'WPO\WC\PDF_Invoices\Documents\Invoice' ) ||
@@ -2070,7 +2072,13 @@ add_filter( 'woocommerce_order_item_get_name', function( $name, $order_item ) {
 	);
 	if ( ! $in_pdf ) return $name;
 
-	// If any PDF hook already printed, skip
+	// Only for our custom product type
+	$product = $order_item->get_product();
+	if ( ! $product || $product->get_type() !== 'multiple_selection' ) {
+		return $name;
+	}
+
+	// If any PDF hook already printed for this item, skip
 	if ( ms_pdf_registry_mark( $order_item->get_id() ) ) return $name;
 
 	$rows = ms_build_public_meta_rows( $order_item );
@@ -2082,10 +2090,11 @@ add_filter( 'woocommerce_order_item_get_name', function( $name, $order_item ) {
 	}
 	$block .= '</div>';
 
-	// mark once and append
+	// Mark once and append
 	ms_pdf_registry_mark( $order_item->get_id() );
 	return $name . $block;
 }, 20, 2 );
+
 
 
 
