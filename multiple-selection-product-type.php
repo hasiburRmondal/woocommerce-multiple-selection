@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.7.7
+ * Version: 2.7.8
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.7' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1638,11 +1638,92 @@ add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_it
 /**
  * Persist custom data to order items (meta)
  */
-add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
-	if ( isset( $values['custom_selection_data'] ) ) {
-		$item->add_meta_data( '_custom_selection_data', $values['custom_selection_data'], true );
-	}
-}, 10, 4 );
+// add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+// 	if ( isset( $values['custom_selection_data'] ) ) {
+// 		$item->add_meta_data( '_custom_selection_data', $values['custom_selection_data'], true );
+// 	}
+// }, 10, 4 );
+
+// SINGLE callback to: (1) store raw meta, (2) add human-readable meta,
+// and (3) reduce flavor stock. This will be rendered by wc_display_item_meta()
+// in admin, emails, and PDF plugins.
+add_action('woocommerce_checkout_create_order_line_item', 'ms_on_create_order_line_item', 10, 4);
+function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) {
+
+    // 1) Raw custom data (keep underscore so it does NOT display)
+    if ( ! empty( $values['custom_selection_data'] ) && is_array( $values['custom_selection_data'] ) ) {
+        if ( ! $item->get_meta('_custom_selection_data', true) ) {
+            $item->add_meta_data('_custom_selection_data', $values['custom_selection_data'], true);
+        }
+    } else {
+        return; // nothing to do for this line
+    }
+
+    $custom      = $values['custom_selection_data'];
+    $product_id  = (int) ($values['product_id'] ?? $item->get_product_id());
+    $order_qty   = (int) ($values['quantity'] ?? $item->get_quantity());
+
+    // Get quantity tiers & flavor table
+    $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+    if ( ! is_array($quantities) ) $quantities = array();
+
+    $flavors_table = get_post_meta($product_id, '_custom_flavor_data', true);
+    if ( ! is_array($flavors_table) ) $flavors_table = array();
+
+    // 2) Human-readable meta (displayed everywhere by wc_display_item_meta)
+    if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
+        $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
+    }
+
+    if ( ! empty($custom['flavors'][0]) ) {
+        $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+        if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
+            $item->add_meta_data('Nic Strength', $first['suffix'], true);
+        }
+    }
+
+    $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+    if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
+        foreach ($custom['flavors'] as $i => $slug) {
+            $parts = ms_split_flavor_name($product_id, $slug);
+            $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+            if ( ! $item->get_meta($label, true) ) {
+                $item->add_meta_data($label, $parts['prefix'], true);
+            }
+        }
+    }
+
+    // 3) Reduce flavor stock (respects buy_back_order)
+    $hold_qty = 1;
+    if ( isset($custom['key'], $quantities[$custom['key']]['hold_qty']) ) {
+        $hold_qty = (int) $quantities[$custom['key']]['hold_qty'];
+    }
+
+    if ( ! empty($custom['flavors']) ) {
+        $counts = array_count_values( (array) $custom['flavors'] );
+
+        // Build index: slug => row index
+        $index = array();
+        foreach ($flavors_table as $k => $row) {
+            if ( ! empty($row['flavor']) ) $index[$row['flavor']] = $k;
+        }
+
+        foreach ($counts as $slug => $count) {
+            if ( ! isset($index[$slug]) ) continue;
+
+            $k      = $index[$slug];
+            $row    = $flavors_table[$k];
+            $need   = $count * $hold_qty * $order_qty;
+            $stock  = isset($row['stock']) ? (int) $row['stock'] : 0;
+            $bbo    = ($row['buy_back_order'] ?? 'no') === 'yes';
+
+            $flavors_table[$k]['stock'] = $bbo ? ($stock - $need) : max(0, $stock - $need);
+        }
+
+        update_post_meta($product_id, '_custom_flavor_data', $flavors_table);
+    }
+}
+
 
 /**
  * Show selection data in order details (frontend/backoffice)
@@ -1695,80 +1776,80 @@ add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $car
 /**
  * Reduce flavor stock on order creation (respects buy_back_order)
  */
-add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
-	if ( isset( $values['custom_selection_data'] ) ) {
-		$custom_data    = $values['custom_selection_data'];
-		$product_id     = $values['product_id'];
-		$order_quantity = $values['quantity'];
+// add_action( 'woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values, $order ) {
+// 	if ( isset( $values['custom_selection_data'] ) ) {
+// 		$custom_data    = $values['custom_selection_data'];
+// 		$product_id     = $values['product_id'];
+// 		$order_quantity = $values['quantity'];
 
-		$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
-		if ( ! is_array( $quantities ) ) {
-			$quantities = array();
-		}
+// 		$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
+// 		if ( ! is_array( $quantities ) ) {
+// 			$quantities = array();
+// 		}
 
-		$hold_qty = 1;
-		if ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ] ) ) {
-			$hold_qty = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
-		}
+// 		$hold_qty = 1;
+// 		if ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ] ) ) {
+// 			$hold_qty = intval( $quantities[ $custom_data['key'] ]['hold_qty'] );
+// 		}
 
-		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
-			$flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
-			if ( ! is_array( $flavors ) ) {
-				$flavors = array();
-			}
+// 		if ( isset( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
+// 			$flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
+// 			if ( ! is_array( $flavors ) ) {
+// 				$flavors = array();
+// 			}
 
-			$flavor_counts = array_count_values( $custom_data['flavors'] );
-			foreach ( $flavors as $key => $flavor ) {
-				if ( isset( $flavor['flavor'] ) && isset( $flavor_counts[ $flavor['flavor'] ] ) ) {
-					$total_hold_qty = $flavor_counts[ $flavor['flavor'] ] * $hold_qty;
-					if ( 'yes' === ( $flavor['buy_back_order'] ?? 'no' ) ) {
-						$flavors[ $key ]['stock'] = intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity );
-					} else {
-						$flavors[ $key ]['stock'] = max( 0, intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity ) );
-					}
-				}
-			}
+// 			$flavor_counts = array_count_values( $custom_data['flavors'] );
+// 			foreach ( $flavors as $key => $flavor ) {
+// 				if ( isset( $flavor['flavor'] ) && isset( $flavor_counts[ $flavor['flavor'] ] ) ) {
+// 					$total_hold_qty = $flavor_counts[ $flavor['flavor'] ] * $hold_qty;
+// 					if ( 'yes' === ( $flavor['buy_back_order'] ?? 'no' ) ) {
+// 						$flavors[ $key ]['stock'] = intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity );
+// 					} else {
+// 						$flavors[ $key ]['stock'] = max( 0, intval( $flavor['stock'] ) - ( $total_hold_qty * $order_quantity ) );
+// 					}
+// 				}
+// 			}
 
-			update_post_meta( $product_id, '_custom_flavor_data', $flavors );
-		}
-	}
-}, 20, 4 );
+// 			update_post_meta( $product_id, '_custom_flavor_data', $flavors );
+// 		}
+// 	}
+// }, 20, 4 );
 
 // Save human-visible meta so Woo app & 3rd-party dashboards show the details.
 // Save human-visible meta so PDFs / emails / My Account show details.
-add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values ) {
-    if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
+// add_action('woocommerce_checkout_create_order_line_item', function( $item, $cart_item_key, $values ) {
+//     if ( empty($values['custom_selection_data']) || ! is_array($values['custom_selection_data']) ) return;
 
-    $custom      = $values['custom_selection_data'];
-    $product_id  = $values['product_id'];
-    $quantities  = get_post_meta($product_id, '_custom_quantity_data', true);
-    if ( ! is_array($quantities) ) $quantities = array();
+//     $custom      = $values['custom_selection_data'];
+//     $product_id  = $values['product_id'];
+//     $quantities  = get_post_meta($product_id, '_custom_quantity_data', true);
+//     if ( ! is_array($quantities) ) $quantities = array();
 
-    // Quantity title
-    if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
-        $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
-    }
+//     // Quantity title
+//     if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
+//         $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
+//     }
 
-    // Nic Strength (from first flavor suffix when split mode)
-    if ( ! empty($custom['flavors'][0]) ) {
-        $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
-        if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
-            $item->add_meta_data('Nic Strength', $first['suffix'], true);
-        }
-    }
+//     // Nic Strength (from first flavor suffix when split mode)
+//     if ( ! empty($custom['flavors'][0]) ) {
+//         $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
+//         if ( ! empty($first['suffix']) && ! $item->get_meta('Nic Strength', true) ) {
+//             $item->add_meta_data('Nic Strength', $first['suffix'], true);
+//         }
+//     }
 
-    // First..Tenth Flavor (prefix names)
-    $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
-    if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
-        foreach ($custom['flavors'] as $i => $slug) {
-            $parts = ms_split_flavor_name($product_id, $slug);
-            $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
-            if ( ! $item->get_meta($label, true) ) {
-                $item->add_meta_data($label, $parts['prefix'], true);
-            }
-        }
-    }
-}, 12, 3);
+//     // First..Tenth Flavor (prefix names)
+//     $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+//     if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
+//         foreach ($custom['flavors'] as $i => $slug) {
+//             $parts = ms_split_flavor_name($product_id, $slug);
+//             $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+//             if ( ! $item->get_meta($label, true) ) {
+//                 $item->add_meta_data($label, $parts['prefix'], true);
+//             }
+//         }
+//     }
+// }, 12, 3);
 
 /**
  * Make Woo REST /orders include our Multiple Selection details so the Woo mobile app shows them.
