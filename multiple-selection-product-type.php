@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.7.8
+ * Version: 2.7.9
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.8' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.7.9' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2670,7 +2670,21 @@ add_filter( 'update_post_metadata', function ( $check, $object_id, $meta_key, $m
 
 function ms_send_notify_emails_for_flavor( $product_id, $flavor_slug ) {
 	global $wpdb;
-	$table_name = $wpdb->prefix . 'ms_notify_requests';
+
+	$table_name    = $wpdb->prefix . 'ms_notify_requests';
+	$product_title = get_the_title( $product_id );
+
+	// Build a product URL with helpful params (you can read these in JS to preselect the flavor)
+	$base_url = get_permalink( $product_id );
+	$buy_url  = add_query_arg(
+		array(
+			'ms_flavor' => rawurlencode( $flavor_slug ),
+			'utm_source' => 'restock',
+			'utm_medium' => 'email',
+			'utm_campaign' => 'ms-flavor-restock',
+		),
+		$base_url
+	);
 
 	$pending_requests = $wpdb->get_results(
 		$wpdb->prepare(
@@ -2681,16 +2695,36 @@ function ms_send_notify_emails_for_flavor( $product_id, $flavor_slug ) {
 	);
 
 	foreach ( $pending_requests as $req ) {
-		$product_title = get_the_title( $product_id );
-		$subject       = "Restock Notification: {$product_title}";
-		$message       = "
-			<h2>Good news!</h2>
-			<p>The flavor <strong>{$flavor_slug}</strong> for product <strong>{$product_title}</strong> is now available. You can order it now.</p>
-		";
-		$headers       = array( 'Content-Type: text/html; charset=UTF-8' );
+
+		$subject = sprintf( 'Restock Notification: %s', $product_title );
+
+		// Simple, email-client-friendly button with inline styles
+		$message = '
+			<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#222;">
+				<h2 style="margin:0 0 10px 0;">Good news!</h2>
+				<p style="margin:0 0 12px 0;">
+					The flavor <strong>' . esc_html( $flavor_slug ) . '</strong> for
+					<strong>' . esc_html( $product_title ) . '</strong> is now available.
+				</p>
+				<p style="margin:0 0 18px 0;">You can order it now:</p>
+				<p style="margin:0 0 18px 0;">
+					<a href="' . esc_url( $buy_url ) . '" target="_blank"
+					   style="display:inline-block;padding:10px 18px;text-decoration:none;
+							  background:#2271b1;border-radius:4px;color:#fff;font-weight:bold;">
+						Buy Now
+					</a>
+				</p>
+				<p style="font-size:12px;color:#666;margin-top:24px;">
+					If the button doesn&rsquo;t work, copy and paste this link:<br>
+					<span style="word-break:break-all;">' . esc_html( $buy_url ) . '</span>
+				</p>
+			</div>';
+
+		$headers = array( 'Content-Type: text/html; charset=UTF-8' );
 
 		wp_mail( $req->email, $subject, $message, $headers );
 
+		// Mark this request as notified
 		$wpdb->update(
 			$table_name,
 			array(
