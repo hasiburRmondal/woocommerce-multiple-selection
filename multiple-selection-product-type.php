@@ -540,326 +540,303 @@ add_action( 'woocommerce_product_data_panels', function() {
 		</div>
 	</div>
 
-	<script>
-	jQuery(document).ready(function($){
-		function addQuantityRow(title = '', pieces = '', hold_qty = '', price = '') {
-			const row = `<tr>
-				<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-				<td><input type="text" class="title" value="${title}" /></td>
-				<td><input type="number" class="pieces" value="${pieces}" /></td>
-				<td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
-				<td><input type="number" step="any" class="price" value="${price}" /></td>
-				<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-			</tr>`;
-			$('#quantity-repeater tbody').append(row);
-			msInitQuantitySortable(); // ensure sortable after add
-		}
-		function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
-			const flavorOptions = <?php echo wp_json_encode( array_map( function( $flavor_term ) {
-				return array( 'value' => $flavor_term->slug, 'name' => $flavor_term->name );
-			}, $flavors ) ); ?>;
-			let optionsHtml = '';
-			flavorOptions.forEach(option => {
-				optionsHtml += `<option value="${option.value}" ${flavor === option.value ? 'selected' : ''}>${option.name}</option>`;
-			});
-			const row = `<tr>
-				<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-				<td><select class="flavor">${optionsHtml}</select></td>
-				<td><input type="text" class="sku" value="${sku}" /></td>
-				<td><input type="number" class="stock" value="${stock}" /></td>
-				<td><input type="checkbox" class="buy_back_order" ${buyBack ? 'checked' : ''} /></td>
-				<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-			</tr>`;
-			$('#flavor-repeater tbody').append(row);
-		}
+<script>
+jQuery(function($){
+  const $panel = $('#custom_variations_data');
+  if (!$panel.length) return;
 
-		$(document).on('click', '.add_quantity_row', function() { addQuantityRow(); });
-		$(document).on('click', '.add_flavor_row', function() { addFlavorRow(); });
-		$(document).on('click', '.remove_row', function() { $(this).closest('tr').remove(); });
+  // Only initialize for our product type
+  function isMS(){ return $('#product-type').val() === 'multiple_selection'; }
 
-		// Make flavor rows sortable by drag handle
-		function msInitFlavorSortable() {
-		const $tb = jQuery('#flavor-repeater tbody');
+  // Cleanly unbind everything we attach
+  function destroyMS(){
+    $('#post').off('.ms');
+    $panel.off('.ms');
+    $(document).off('.ms');
+  }
 
-		// helper keeps column widths while dragging
-		function fixHelper(e, ui) {
-			ui.children().each(function() { jQuery(this).width(jQuery(this).width()); });
-			return ui;
-		}
+  function initMS(){
+    if (!isMS()) { destroyMS(); return; }
 
-		if ($tb.data('ui-sortable')) {
-			$tb.sortable('refresh');
-		} else {
-			$tb.sortable({
-			handle: '.ms-row-handle',
-			helper: fixHelper,
-			containment: 'parent',
-			axis: 'y',
-			tolerance: 'pointer'
-			});
-		}
-		}
-		msInitFlavorSortable();
+    // ===== Helpers you had =====
+    function msInitFlavorSortable() {
+      const $tb = $panel.find('#flavor-repeater tbody');
+      function fixHelper(e, ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
+      if ($tb.data('ui-sortable')) $tb.sortable('refresh');
+      else $tb.sortable({ handle: '.ms-row-handle', helper: fixHelper, containment: 'parent', axis: 'y', tolerance: 'pointer' });
+    }
+    function msInitQuantitySortable() {
+      const $tb = $panel.find('#quantity-repeater tbody');
+      function fixHelper(e, ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
+      if ($tb.data('ui-sortable')) $tb.sortable('refresh');
+      else $tb.sortable({ handle: '.ms-row-handle', helper: fixHelper, containment: 'parent', axis: 'y', tolerance: 'pointer' });
+    }
 
-		// Refresh sortable after dynamic row adds/import
-		jQuery(document).on('click', '.add_flavor_row', msInitFlavorSortable);
-		jQuery(document).on('click', '#process-flavor-select', msInitFlavorSortable);
+    function addQuantityRow(title = '', pieces = '', hold_qty = '', price = '') {
+      const row = `<tr>
+        <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+        <td><input type="text" class="title" value="${title}" /></td>
+        <td><input type="number" class="pieces" value="${pieces}" /></td>
+        <td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
+        <td><input type="number" step="any" class="price" value="${price}" /></td>
+        <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+      </tr>`;
+      $panel.find('#quantity-repeater tbody').append(row);
+      msInitQuantitySortable();
+    }
 
-		// Make quantity rows sortable by drag handle
-		function msInitQuantitySortable() {
-		const $tb = jQuery('#quantity-repeater tbody');
+    function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
+      const flavorOptions = <?php echo wp_json_encode( array_map( function( $flavor_term ) {
+        return array( 'value' => $flavor_term->slug, 'name' => $flavor_term->name );
+      }, $flavors ) ); ?>;
+      let optionsHtml = '';
+      flavorOptions.forEach(option => {
+        optionsHtml += `<option value="${option.value}" ${flavor === option.value ? 'selected' : ''}>${option.name}</option>`;
+      });
+      const row = `<tr>
+        <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+        <td><select class="flavor">${optionsHtml}</select></td>
+        <td><input type="text" class="sku" value="${sku}" /></td>
+        <td><input type="number" class="stock" value="${stock}" /></td>
+        <td><input type="checkbox" class="buy_back_order" ${buyBack ? 'checked' : ''} /></td>
+        <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+      </tr>`;
+      $panel.find('#flavor-repeater tbody').append(row);
+      msInitFlavorSortable();
+    }
 
-		function fixHelper(e, ui) {
-			ui.children().each(function(){ jQuery(this).width(jQuery(this).width()); });
-			return ui;
-		}
+    // ===== Select2 / Woo select =====
+    function initEnhancedSelect($el, opts) {
+      if ($.fn.selectWoo) return $el.selectWoo(opts);
+      if ($.fn.select2)   return $el.select2(opts);
+      return $el;
+    }
+    initEnhancedSelect($panel.find('#bulk-flavor-select'), {
+      ajax: {
+        url: ajaxurl,
+        dataType: 'json',
+        delay: 250,
+        data: function (params) {
+          return {
+            action: 'search_pa_flavors_terms',
+            q: params.term,
+            taxonomy: $panel.find('#current_flavor_taxonomy').val(),
+            security: $panel.find('#ms_admin_terms_nonce').val()
+          };
+        },
+        processResults: function (data) { return { results: data.data }; },
+        cache: true
+      },
+      minimumInputLength: 1,
+      placeholder: 'Search flavors...',
+      width: 'resolve'
+    });
 
-		if ($tb.data('ui-sortable')) {
-			$tb.sortable('refresh');
-		} else {
-			$tb.sortable({
-			handle: '.ms-row-handle',
-			helper: fixHelper,
-			containment: 'parent',
-			axis: 'y',
-			tolerance: 'pointer'
-			});
-		}
-		}
-		msInitQuantitySortable();
+    // ===== Delegated events (SCOPED) =====
+    $panel
+      .on('click.ms', '.add_quantity_row', function(){ addQuantityRow(); })
+      .on('click.ms', '.add_flavor_row',   function(){ addFlavorRow();   })
+      .on('click.ms', '.remove_row',       function(){ $(this).closest('tr').remove(); });
 
-		// Re-init on dynamic changes if you add rows elsewhere, e.g.:
-		jQuery(document).on('click', '.add_quantity_row', msInitQuantitySortable);
+    // Sortable re-init after dynamic adds
+    $panel.on('click.ms', '.add_flavor_row', msInitFlavorSortable);
+    $panel.on('click.ms', '.add_quantity_row', msInitQuantitySortable);
+    $panel.on('click.ms', '#process-flavor-select', msInitFlavorSortable);
 
+    // Bulk Add toggle + open
+    $panel.on('click.ms', '#bulk-add-btn', function() {
+      $panel.find('#bulk-add-flavors').toggle();
+      const $s = $panel.find('#bulk-flavor-select');
+      if ($s.data('select2')) $s.select2('open');
+    });
 
+    // Bulk Add -> append rows
+    $panel.on('click.ms', '#process-flavor-select', function() {
+      const $sel = $panel.find('#bulk-flavor-select');
+      const selected = $sel.data('select2') ? $sel.select2('data') : [];
+      const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(), 10) || 0;
+      if (!selected.length) { alert('Please select at least one flavor.'); return; }
 
-		$('form').on('submit', function(){
-			let quantityData = [];
-			$('#quantity-repeater tbody tr').each(function(){
-				quantityData.push({
-					title: $(this).find('.title').val(),
-					pieces: $(this).find('.pieces').val(),
-					hold_qty: $(this).find('.hold_qty').val(),
-					price: $(this).find('.price').val()
-				});
-			});
-			$('#custom_quantity_data').val(JSON.stringify(quantityData));
+      const $tbody = $panel.find('#flavor-repeater tbody');
+      selected.forEach(function(flavor) {
+        let exists = false;
+        $tbody.find('select.flavor').each(function(){ if ($(this).val() === flavor.id) exists = true; });
+        if (!exists) {
+          const newRow = `
+            <tr>
+              <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+              <td><select class="flavor"><option value="${flavor.id}" selected>${flavor.text}</option></select></td>
+              <td><input type="text" class="sku" value="" /></td>
+              <td><input type="number" class="stock" value="${stockQty}" /></td>
+              <td><input type="checkbox" class="buy_back_order" /></td>
+              <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+            </tr>`;
+          $tbody.append(newRow);
+        }
+      });
+      if ($sel.data('select2')) $sel.val(null).trigger('change');
+      $panel.find('#bulk-flavor-select-stock').val('');
+    });
 
-			let flavorData = [];
-			$('#flavor-repeater tbody tr').each(function(){
-				flavorData.push({
-					flavor: $(this).find('.flavor').val(),
-					sku: $(this).find('.sku').val(),
-					stock: $(this).find('.stock').val(),
-					buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
-				});
-			});
-			$('#custom_flavor_data').val(JSON.stringify(flavorData));
-		});
+    // Master Buy Back toggle
+    $panel.on('change.ms', '#buy_back_order_all', function() {
+      const on = $(this).is(':checked');
+      $panel.find('#flavor-repeater .buy_back_order').prop('checked', on);
+    });
 
-		// --- Bulk Add (Select2) ---
-        // Helper: use selectWoo if present, else select2, else no-op
-			function initEnhancedSelect($el, opts) {
-			if ($.fn.selectWoo) return $el.selectWoo(opts);
-			if ($.fn.select2) return $el.select2(opts);
-			console.warn('SelectWoo/Select2 not found; skipping enhancement');
-			return $el;
-			}
+    // ===== Export =====
+    $panel.on('click.ms', '#ms-export-attr-terms', function(e){
+      e.preventDefault();
+      const taxonomy   = $panel.find('#custom_flavor_taxonomy').val() || '';
+      const product_id = parseInt($panel.find('#ms_product_id').val(), 10) || 0;
 
-			initEnhancedSelect($('#bulk-flavor-select'), {
-			ajax: {
-				url: ajaxurl,
-				dataType: 'json',
-				delay: 250,
-				data: function (params) {
-				return {
-					action: 'search_pa_flavors_terms',
-					q: params.term,
-					taxonomy: $('#current_flavor_taxonomy').val(),
-					security: $('#ms_admin_terms_nonce').val() // <-- send nonce
-				};
-				},
-				processResults: function (data) {
-				return { results: data.data };
-				},
-				cache: true
-			},
-			minimumInputLength: 1,
-			placeholder: 'Search flavors...',
-			width: 'resolve'
-			});
+      if (!taxonomy) {
+        alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>');
+        return;
+      }
 
-		$('#bulk-add-btn').on('click', function() {
-			$('#bulk-add-flavors').toggle();
-			$('#bulk-flavor-select').select2('open');
-		});
+      $.ajax({
+        url: ajaxurl, method: 'POST', dataType: 'json',
+        data: {
+          action: 'ms_export_attr_terms',
+          taxonomy: taxonomy,
+          product_id: product_id,
+          security: $panel.find('#ms_admin_terms_nonce').val()
+        },
+        success: function(resp){
+          if (!resp || !resp.success || !resp.data || !resp.data.content) {
+            alert(resp && resp.data ? resp.data : 'Export failed.');
+            return;
+          }
+          const fname = resp.data.filename || ('flavors-' + (product_id || 'product') + '.txt');
+          const blob  = new Blob([resp.data.content], {type: 'text/plain'});
+          const a     = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(a.href);
+        },
+        error: function(){ alert('Export failed (AJAX).'); }
+      });
+    });
 
-		$(document).on('click', '#process-flavor-select', function() {
-			var selected = $('#bulk-flavor-select').select2('data');
-			var stockQty = parseInt($('#bulk-flavor-select-stock').val(), 10) || 0;
-			if (!selected.length) { alert('Please select at least one flavor.'); return; }
-			selected.forEach(function(flavor) {
-				var exists = false;
-				$('#flavor-repeater select.flavor').each(function() {
-					if ($(this).val() === flavor.id) exists = true;
-				});
-				if (!exists) {
-					var newRow = `
-					<tr>
-						<td>
-							<select class="flavor"><option value="${flavor.id}" selected>${flavor.text}</option></select>
-						</td>
-						<td><input type="text" class="sku" value="" /></td>
-						<td><input type="number" class="stock" value="${stockQty}" /></td>
-						<td><input type="checkbox" class="buy_back_order" /></td>
-						<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-					</tr>`;
-					$('#flavor-repeater tbody').append(newRow);
-				}
-			});
-			$('#bulk-flavor-select').val(null).trigger('change');
-			$('#bulk-flavor-select-stock').val('');
-		});
+    // ===== Import UI open/close =====
+    $panel.on('click.ms', '#ms-import-attr-terms', function(e){
+      e.preventDefault();
+      const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
+      if (!taxonomy) { alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+      $panel.find('#ms-import-textarea').val('');
+      $panel.find('#ms-import-modal').css('display','flex');
+    });
+    $panel.on('click.ms', '#ms-import-close', function(){ $panel.find('#ms-import-modal').hide(); });
 
-		// Master toggle for Buy Back Order
-		$('#buy_back_order_all').on('change', function() {
-			const isChecked = $(this).is(':checked');
-			$('#flavor-repeater .buy_back_order').prop('checked', isChecked);
-		});
-	});
-	</script>
+    // ===== Import submit =====
+    $panel.on('click.ms', '#ms-import-submit', function(){
+      const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
+      let raw = ($panel.find('#ms-import-textarea').val() || '').trim();
+      if (!raw) { alert('<?php echo esc_js(__('Please paste one or more flavors.', 'woocommerce')); ?>'); return; }
+
+      let parts = raw.split(/[|\n\r]+/).map(s => s.trim()).filter(Boolean);
+      if (!parts.length) { alert('<?php echo esc_js(__('No valid flavors found.', 'woocommerce')); ?>'); return; }
+
+      const $btn = $(this).prop('disabled', true);
+
+      $.ajax({
+        url: ajaxurl, method: 'POST', dataType: 'json',
+        data: {
+          action: 'ms_import_attr_terms',
+          taxonomy: taxonomy,
+          names: JSON.stringify(parts),
+          security: $panel.find('#ms_admin_terms_nonce').val()
+        },
+        success: function(resp){
+          $btn.prop('disabled', false);
+          if (!resp || !resp.success || !Array.isArray(resp.data?.terms)) {
+            alert(resp && resp.data ? resp.data : 'Import failed.');
+            return;
+          }
+
+          const $tbody = $panel.find('#flavor-repeater tbody');
+          const existingSlugs = new Set();
+          $tbody.find('select.flavor').each(function(){ existingSlugs.add($(this).val()); });
+
+          resp.data.terms.forEach(function(t){
+            if (!t || !t.slug || existingSlugs.has(t.slug)) return;
+            const row = `<tr>
+              <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+              <td><select class="flavor"><option value="${t.slug}" selected>${t.name}</option></select></td>
+              <td><input type="text" class="sku" value="" /></td>
+              <td><input type="number" class="stock" value="0" /></td>
+              <td><input type="checkbox" class="buy_back_order" /></td>
+              <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+            </tr>`;
+            $tbody.append(row);
+            existingSlugs.add(t.slug);
+          });
+
+          $panel.find('#ms-import-modal').hide();
+          msInitFlavorSortable();
+        },
+        error: function(){ $btn.prop('disabled', false); alert('Import failed (AJAX).'); }
+      });
+    });
+
+    // ===== Save (bind to product form ONLY) =====
+    $('#post').off('submit.ms').on('submit.ms', function(){
+      // quantities
+      const quantityData = [];
+      $panel.find('#quantity-repeater tbody tr').each(function(){
+        quantityData.push({
+          title: $(this).find('.title').val(),
+          pieces: $(this).find('.pieces').val(),
+          hold_qty: $(this).find('.hold_qty').val(),
+          price: $(this).find('.price').val()
+        });
+      });
+      $panel.find('#custom_quantity_data').val(JSON.stringify(quantityData));
+
+      // flavors
+      const flavorData = [];
+      $panel.find('#flavor-repeater tbody tr').each(function(){
+        flavorData.push({
+          flavor: $(this).find('.flavor').val(),
+          sku: $(this).find('.sku').val(),
+          stock: $(this).find('.stock').val(),
+          buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
+        });
+      });
+      $panel.find('#custom_flavor_data').val(JSON.stringify(flavorData));
+    });
+
+    // First-time init of sortables
+    msInitFlavorSortable();
+    msInitQuantitySortable();
+  }
+
+  // Run now & on product-type change
+  initMS();
+  $('#product-type').off('change.msInit').on('change.msInit', function(){
+    destroyMS();
+    initMS();
+  });
+});
+</script>
+
 
 <style>
-#flavor-repeater .ms-drag { width:28px; text-align:center; }
-.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
-.ms-row-handle:hover { opacity:1; }
-#flavor-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
+	#flavor-repeater .ms-drag { width:28px; text-align:center; }
+	.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
+	.ms-row-handle:hover { opacity:1; }
+	#flavor-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
 
-#quantity-repeater .ms-drag { width:28px; text-align:center; }
-.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
-.ms-row-handle:hover { opacity:1; }
-#quantity-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
+	#quantity-repeater .ms-drag { width:28px; text-align:center; }
+	.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
+	.ms-row-handle:hover { opacity:1; }
+	#quantity-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
 
 </style>
-
-	<script>
-		jQuery(function($){
-
-			/* ========= EXPORT ========= */
-			$('#ms-export-attr-terms').on('click', function(e){
-				e.preventDefault();
-				const taxonomy   = $('#custom_flavor_taxonomy').val() || '';
-				const product_id = parseInt($('#ms_product_id').val(), 10) || 0; // <-- add
-
-				if (!taxonomy) { 
-					alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); 
-					return; 
-				}
-
-				$.ajax({
-					url: ajaxurl,
-					method: 'POST',
-					dataType: 'json',
-					data: {
-						action: 'ms_export_attr_terms',
-						taxonomy: taxonomy,
-						product_id: product_id, // <-- add
-						security: $('#ms_admin_terms_nonce').val()
-					},
-					success: function(resp){
-						if (!resp || !resp.success || !resp.data || !resp.data.content) {
-							alert(resp && resp.data ? resp.data : 'Export failed.');
-							return;
-						}
-						const fname = resp.data.filename || ('flavors-' + (product_id || 'product') + '.txt');
-						const blob  = new Blob([resp.data.content], {type: 'text/plain'});
-						const a     = document.createElement('a');
-						a.href = URL.createObjectURL(blob);
-						a.download = fname;
-						document.body.appendChild(a);
-						a.click();
-						a.remove();
-						URL.revokeObjectURL(a.href);
-					},
-					error: function(){
-						alert('Export failed (AJAX).');
-					}
-				});
-			});
-
-
-			/* ========= IMPORT UI ========= */
-			$('#ms-import-attr-terms').on('click', function(e){
-				e.preventDefault();
-				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
-				if (!taxonomy) { alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
-				$('#ms-import-textarea').val('');
-				$('#ms-import-modal').css('display','flex');
-			});
-			$('#ms-import-close').on('click', function(){ $('#ms-import-modal').hide(); });
-
-			/* ========= IMPORT SUBMIT ========= */
-			$('#ms-import-submit').on('click', function(){
-				const taxonomy = $('#custom_flavor_taxonomy').val() || '';
-				let raw = ($('#ms-import-textarea').val() || '').trim();
-				if (!raw) { alert('<?php echo esc_js(__('Please paste one or more flavors.', 'woocommerce')); ?>'); return; }
-
-				// Split by "|" or newlines
-				let parts = raw.split(/[|\n\r]+/).map(s => s.trim()).filter(Boolean);
-				if (!parts.length) { alert('<?php echo esc_js(__('No valid flavors found.', 'woocommerce')); ?>'); return; }
-
-				$(this).prop('disabled', true);
-
-				$.ajax({
-					url: ajaxurl,
-					method: 'POST',
-					dataType: 'json',
-					data: {
-						action: 'ms_import_attr_terms',
-						taxonomy: taxonomy,
-						names: JSON.stringify(parts),
-						security: $('#ms_admin_terms_nonce').val()
-					},
-					success: function(resp){
-						$('#ms-import-submit').prop('disabled', false);
-						if (!resp || !resp.success || !resp.data || !Array.isArray(resp.data.terms)) {
-							alert(resp && resp.data ? resp.data : 'Import failed.');
-							return;
-						}
-
-						// Append to flavor repeater any terms that are not already there
-						const existingSlugs = new Set();
-						$('#flavor-repeater tbody select.flavor').each(function(){
-							existingSlugs.add($(this).val());
-						});
-
-						resp.data.terms.forEach(function(t){
-							if (!t || !t.slug || existingSlugs.has(t.slug)) return;
-
-							// build row consistent with your addFlavorRow() format
-							let row = `<tr>
-								<td><select class="flavor"><option value="${t.slug}" selected>${t.name}</option></select></td>
-								<td><input type="text" class="sku" value="" /></td>
-								<td><input type="number" class="stock" value="0" /></td>
-								<td><input type="checkbox" class="buy_back_order" /></td>
-								<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-							</tr>`;
-							$('#flavor-repeater tbody').append(row);
-							existingSlugs.add(t.slug);
-						});
-
-						$('#ms-import-modal').hide();
-					},
-					error: function(){
-						$('#ms-import-submit').prop('disabled', false);
-						alert('Import failed (AJAX).');
-					}
-				});
-			});
-
-		});
-	</script>
-
 	<?php
 } );
 
