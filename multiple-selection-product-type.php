@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.8.3
+ * Version: 2.8.4
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.3' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.4' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -417,25 +417,51 @@ add_action( 'woocommerce_product_data_panels', function() {
 			</p>
 
 			<script>
-			jQuery(function($){
-				$('#product-type').on('change', function() {
-					$('.custom_flavor_taxonomy_field').toggle($(this).val() === 'multiple_selection');
-				}).trigger('change');
-				$('#custom_flavor_taxonomy').on('change', function() {
-					if ($('#flavor-repeater tbody tr').length > 0) {
-						if (!confirm('Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?')) {
+				jQuery(function($){
+				const $panel = $('#custom_variations_data');
+				if (!$panel.length) return;
+
+				function isMS(){ return $('#product-type').val() === 'multiple_selection'; }
+
+				// Only bind these UI handlers when MS type is active
+				function bindTaxonomyUI(){
+					// toggle label visibility (safe, but keep it inside MS gating to avoid any side-effects)
+					$('#product-type').off('change.ms-tax').on('change.ms-tax', function() {
+					$('.custom_flavor_taxonomy_field').toggle(isMS());
+					}).trigger('change');
+
+					if (!isMS()) {
+					// if user switches away from MS, unbind the rest
+					$panel.off('.ms-tax');
+					return;
+					}
+
+					// Handle attribute taxonomy change inside our panel only
+					$panel.off('change.ms-tax', '#custom_flavor_taxonomy')
+					.on('change.ms-tax', '#custom_flavor_taxonomy', function() {
+						// touching rows only when panel is ours
+						if ($panel.find('#flavor-repeater tbody tr').length > 0) {
+						if (!confirm('<?php echo esc_js( 'Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?' ); ?>')) {
+							// revert select to previous value
 							this.value = this.defaultValue || '';
 							return false;
 						}
-					}
-					$('#flavor-repeater tbody').empty();
-					$('#custom_flavor_data').val('');
-					$('#bulk-flavor-select').val(null).trigger('change');
-					$('#bulk-flavor-select-stock').val('');
-					this.defaultValue = this.value;
+						}
+						// clear the rows & hidden field safely, all scoped to our panel
+						$panel.find('#flavor-repeater tbody').empty();
+						$panel.find('#custom_flavor_data').val('');
+						$panel.find('#bulk-flavor-select').val(null).trigger('change');
+						$panel.find('#bulk-flavor-select-stock').val('');
+						this.defaultValue = this.value;
+					});
+				}
+
+				bindTaxonomyUI();
+				// re-evaluate when product type changes
+				$('#product-type').off('change.ms-tax-boot').on('change.ms-tax-boot', bindTaxonomyUI);
 				});
-			});
 			</script>
+
 
 			<p><strong><?php esc_html_e( 'Quantity Options', 'woocommerce' ); ?></strong></p>
 			<table id="quantity-repeater" class="widefat">
