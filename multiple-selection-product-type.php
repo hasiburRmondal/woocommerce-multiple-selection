@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.8.6
+ * Version: 2.8.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -380,502 +380,399 @@ add_filter( 'woocommerce_product_data_tabs', function( $tabs ) {
 	return $tabs;
 } );
 
-add_action( 'woocommerce_product_data_panels', function() {
-	global $post;
-	$product_id       = $post->ID;
-	$taxonomies       = wc_get_attribute_taxonomies();
-	$selected         = get_post_meta( $product_id, '_custom_flavor_taxonomy', true );
-	$taxonomy         = $selected ?: 'pa_flavors';
-	$flavors          = $taxonomy ? get_terms(
-		array(
-			'taxonomy'   => $taxonomy,
-			'hide_empty' => false,
-		)
-	) : array();
+add_action('woocommerce_product_data_panels', function () {
+    global $post;
 
-	if ( is_wp_error( $flavors ) ) {
-		$flavors = array(); // ← prevent fatals when taxonomy is missing/invalid
-	}
-	
-	$saved_quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
-	if ( ! is_array( $saved_quantities ) ) {
-		$saved_quantities = array();
-	}
-	$saved_flavors = get_post_meta( $product_id, '_custom_flavor_data', true );
-	if ( ! is_array( $saved_flavors ) ) {
-		$saved_flavors = array();
-	}
-	$admin_terms_nonce = wp_create_nonce( 'ms_admin_terms_nonce' );
-	?>
-	<div id="custom_variations_data" class="panel woocommerce_options_panel">
-		<div class="options_group">
-			<p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
-				<label for="custom_flavor_taxonomy"><?php esc_html_e( 'Flavor Attribute', 'woocommerce' ); ?></label>
-				<select id="custom_flavor_taxonomy" name="custom_flavor_taxonomy" style="min-width:180px;">
-					<option value=""><?php esc_html_e( 'Select an attribute taxonomy', 'woocommerce' ); ?></option>
-					<?php foreach ( $taxonomies as $tax ) : ?>
-						<option value="pa_<?php echo esc_attr( $tax->attribute_name ); ?>" <?php selected( $selected, 'pa_' . $tax->attribute_name ); ?>>
-							<?php echo esc_html( $tax->attribute_label ); ?>
-						</option>
-					<?php endforeach; ?>
-				</select>
-			</p>
+    // ---- Safe context
+    $product_id = $post ? (int) $post->ID : 0;
+    $product    = $product_id ? wc_get_product($product_id) : null;
+    $is_ms      = ($product && $product->get_type() === 'multiple_selection');
 
-			<script>
-				jQuery(function($){
-				const $panel = $('#custom_variations_data');
-				if (!$panel.length) return;
+    // Always render the container so the tab exists
+    echo '<div id="custom_variations_data" class="panel woocommerce_options_panel"><div class="options_group">';
 
-				function isMS(){ return $('#product-type').val() === 'multiple_selection'; }
+    // If NOT Multiple Selection → print only a tiny note and bail (no JS)
+    if ( ! $is_ms ) {
+        echo '<p class="description">'
+           . esc_html__('Switch product type to “Multiple Selection” and click Update. Reload the page to configure options.', 'woocommerce')
+           . '</p></div></div>';
+        return;
+    }
 
-				// Only bind these UI handlers when MS type is active
-				function bindTaxonomyUI(){
-					// toggle label visibility (safe, but keep it inside MS gating to avoid any side-effects)
-					$('#product-type').off('change.ms-tax').on('change.ms-tax', function() {
-					$('.custom_flavor_taxonomy_field').toggle(isMS());
-					}).trigger('change');
+    // ---- From here on we know it's a Multiple Selection product
+    $taxonomies       = wc_get_attribute_taxonomies();
+    $selected         = get_post_meta($product_id, '_custom_flavor_taxonomy', true);
+    $taxonomy         = $selected ?: 'pa_flavors';
 
-					if (!isMS()) {
-					// if user switches away from MS, unbind the rest
-					$panel.off('.ms-tax');
-					return;
-					}
+    // get_terms only if taxonomy exists
+    $flavors = ( $taxonomy && taxonomy_exists($taxonomy) )
+        ? get_terms(['taxonomy' => $taxonomy, 'hide_empty' => false])
+        : [];
 
-					// Handle attribute taxonomy change inside our panel only
-					$panel.off('change.ms-tax', '#custom_flavor_taxonomy')
-					.on('change.ms-tax', '#custom_flavor_taxonomy', function() {
-						// touching rows only when panel is ours
-						if ($panel.find('#flavor-repeater tbody tr').length > 0) {
-						if (!confirm('<?php echo esc_js( 'Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?' ); ?>')) {
-							// revert select to previous value
-							this.value = this.defaultValue || '';
-							return false;
-						}
-						}
-						// clear the rows & hidden field safely, all scoped to our panel
-						$panel.find('#flavor-repeater tbody').empty();
-						$panel.find('#custom_flavor_data').val('');
-						$panel.find('#bulk-flavor-select').val(null).trigger('change');
-						$panel.find('#bulk-flavor-select-stock').val('');
-						this.defaultValue = this.value;
-					});
-				}
+    if ( is_wp_error($flavors) ) { $flavors = []; }
 
-				bindTaxonomyUI();
-				// re-evaluate when product type changes
-				$('#product-type').off('change.ms-tax-boot').on('change.ms-tax-boot', bindTaxonomyUI);
-				});
-			</script>
+    $saved_quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+    if (!is_array($saved_quantities)) $saved_quantities = [];
 
+    $saved_flavors = get_post_meta($product_id, '_custom_flavor_data', true);
+    if (!is_array($saved_flavors)) $saved_flavors = [];
 
-			<p><strong><?php esc_html_e( 'Quantity Options', 'woocommerce' ); ?></strong></p>
-			<table id="quantity-repeater" class="widefat">
-				<thead>
-					<tr><th style="width:28px;">↕</th><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
-				</thead>
-				<tbody>
-					<?php foreach ( $saved_quantities as $quantity ) : ?>
-						<tr>
-							<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-							<td><input type="text" class="title" value="<?php echo esc_attr( $quantity['title'] ?? '' ); ?>" /></td>
-							<td><input type="number" class="pieces" value="<?php echo esc_attr( $quantity['pieces'] ?? '' ); ?>" /></td>
-							<td><input type="number" class="hold_qty" value="<?php echo esc_attr( $quantity['hold_qty'] ?? '' ); ?>" /></td>
-							<td><input type="number" step="any" class="price" value="<?php echo esc_attr( $quantity['price'] ?? '' ); ?>" /></td>
-							<td><button type="button" class="button remove_row"><?php esc_html_e( 'Remove', 'woocommerce' ); ?></button></td>
-						</tr>
-					<?php endforeach; ?>
-				</tbody>
-			</table>
-			<button type="button" class="button add_quantity_row"><?php esc_html_e( 'Add Quantity', 'woocommerce' ); ?></button>
+    $admin_terms_nonce = wp_create_nonce('ms_admin_terms_nonce');
 
-			<p><strong><?php esc_html_e( 'Flavor Options', 'woocommerce' ); ?></strong></p>
-
-			<!-- <button type="button" class="button" id="bulk-add-btn"><?php //esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button> -->
-
-			<div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
-				<button type="button" class="button" id="bulk-add-btn"><?php esc_html_e( 'Bulk Add', 'woocommerce' ); ?></button>
-				<button type="button" class="button" id="ms-export-attr-terms"><?php esc_html_e( 'Export', 'woocommerce' ); ?></button>
-				<button type="button" class="button" id="ms-import-attr-terms"><?php esc_html_e( 'Import', 'woocommerce' ); ?></button>
-			</div>
-
-			<?php /* === Import Modal (hidden) === */ ?>
-			<div id="ms-import-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
-				<div style="background:#fff; width:640px; max-width:95vw; padding:18px 18px 14px; border-radius:10px; position:relative;">
-					<button type="button" id="ms-import-close" class="button" style="position:absolute; right:10px; top:10px;">×</button>
-					<h3 style="margin:0 0 10px;"><?php esc_html_e('Import Flavors to Selected Attribute', 'woocommerce'); ?></h3>
-					<p style="margin:6px 0 10px;"><?php esc_html_e('Paste one or more flavor names separated by "|" or new lines. Case-insensitive. Missing flavors will be created inside the selected Flavor Attribute.', 'woocommerce'); ?></p>
-					<textarea id="ms-import-textarea" rows="8" style="width:100%;"></textarea>
-					<div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
-						<button type="button" class="button button-primary" id="ms-import-submit"><?php esc_html_e('Import Now', 'woocommerce'); ?></button>
-					</div>
-				</div>
-			</div>
-
-			<p class="form-field show_if_multiple_selection">
-				<label for="split_flavor_mode">
-					<input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked( get_post_meta( $product_id, '_split_flavor_enabled', true ), 'yes' ); ?> />
-					<?php esc_html_e( 'Enable Split Flavor Mode', 'woocommerce' ); ?>
-				</label>
-			</p>
-
-			<div id="bulk-add-flavors" style="display:none;margin-top:10px;padding:10px;border:1px solid #ccc;">
-				<p><strong><?php esc_html_e( 'Bulk Add Flavors (Search & Select)', 'woocommerce' ); ?></strong></p>
-				<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
-					<select id="bulk-flavor-select" multiple="multiple" style="width:350px;"></select>
-					<div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
-						<input type="number" id="bulk-flavor-select-stock" placeholder="Stock Qty" min="0" style="width:100px;padding:5px;" />
-						<button type="button" class="button" id="process-flavor-select"><?php esc_html_e( 'Add Bulk Flavors', 'woocommerce' ); ?></button>
-					</div>
-				</div>
-			</div>
-
-			<table id="flavor-repeater" class="widefat">
-				<thead>
-					<tr>
-						<th style="width:28px;">↕</th> <!-- drag handle -->
-						<th><?php esc_html_e( 'Flavor', 'woocommerce' ); ?></th>
-						<th><?php esc_html_e( 'SKU', 'woocommerce' ); ?></th>
-						<th><?php esc_html_e( 'Stock Qty', 'woocommerce' ); ?></th>
-						<th><input type="checkbox" id="buy_back_order_all" /> <?php esc_html_e( 'Buy Back', 'woocommerce' ); ?></th>
-						<th><?php esc_html_e( 'Action', 'woocommerce' ); ?></th>
-					</tr>
-				</thead>
-				<tbody>
-					<?php foreach ( $saved_flavors as $flavor ) : ?>
-						<tr>
-							<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-							<td>
-								<select class="flavor">
-									<?php foreach ( $flavors as $flavor_term ) : ?>
-										<option value="<?php echo esc_attr( $flavor_term->slug ); ?>" <?php selected( $flavor['flavor'] ?? '', $flavor_term->slug ); ?>>
-											<?php echo esc_html( $flavor_term->name ); ?>
-										</option>
-									<?php endforeach; ?>
-								</select>
-							</td>
-							<td><input type="text" class="sku" value="<?php echo esc_attr( $flavor['sku'] ?? '' ); ?>" /></td>
-							<td><input type="number" class="stock" value="<?php echo esc_attr( $flavor['stock'] ?? '' ); ?>" /></td>
-							<td><input type="checkbox" class="buy_back_order" <?php checked( ( $flavor['buy_back_order'] ?? 'no' ) === 'yes' ); ?> /></td>
-							<td><button type="button" class="button remove_row"><?php esc_html_e( 'Remove', 'woocommerce' ); ?></button></td>
-						</tr>
-					<?php endforeach; ?>
-				</tbody>
-			</table>
-
-			<button type="button" class="button add_flavor_row"><?php esc_html_e( 'Add Flavor', 'woocommerce' ); ?></button>
-			<input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
-			<input type="hidden" id="custom_flavor_data" name="custom_flavor_data" value="">
-			<input type="hidden" id="current_flavor_taxonomy" value="<?php echo esc_attr( $taxonomy ); ?>" />
-			<input type="hidden" id="ms_product_id" value="<?php echo (int) $product_id; ?>">
-			<input type="hidden" id="ms_admin_terms_nonce" value="<?php echo esc_attr( $admin_terms_nonce ); ?>" />
-		</div>
-	</div>
-
-<?php
-// Build safe options ONCE (prevents 500s when taxonomy is missing/invalid)
-$flavor_options = array();
-if ( isset( $flavors ) && ! is_wp_error( $flavors ) && is_array( $flavors ) ) {
-    foreach ( $flavors as $t ) {
-        if ( $t && ! is_wp_error( $t ) ) {
-            $flavor_options[] = array( 'value' => $t->slug, 'name' => $t->name );
+    // build options once for JS
+    $flavor_options = [];
+    foreach ($flavors as $t) {
+        if ($t && ! is_wp_error($t)) {
+            $flavor_options[] = ['value' => $t->slug, 'name' => $t->name];
         }
     }
-}
-?>
+    ?>
 
-<script>
-jQuery(function($){
-  const $panel = $('#custom_variations_data');
-  if (!$panel.length) return;
+    <p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
+        <label for="custom_flavor_taxonomy"><?php esc_html_e('Flavor Attribute', 'woocommerce'); ?></label>
+        <select id="custom_flavor_taxonomy" name="custom_flavor_taxonomy" style="min-width:180px;">
+            <option value=""><?php esc_html_e('Select an attribute taxonomy', 'woocommerce'); ?></option>
+            <?php foreach ($taxonomies as $tax) : ?>
+                <option value="pa_<?php echo esc_attr($tax->attribute_name); ?>" <?php selected($selected, 'pa_'.$tax->attribute_name); ?>>
+                    <?php echo esc_html($tax->attribute_label); ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+    </p>
 
-  const $ptype = $('#product-type');
-  const BOOT_KEY = 'msBooted';
-
-  function isMS(){ return $ptype.val() === 'multiple_selection'; }
-
-  function destroyMS(){
-    // fully unbind our namespaces and clear boot flag
-    $('#post').off('.ms');
-    $panel.off('.ms .ms-ei .ms-tax');
-    $ptype.off('.ms-boot .ms-ei .ms-tax');
-    $panel.removeData(BOOT_KEY);
-  }
-
-  function initMS(){
-    if (!isMS()) { destroyMS(); return; }
-    if ($panel.data(BOOT_KEY)) return; // prevent re-entrant init
-    $panel.data(BOOT_KEY, true);
-
-    // ---------- builders
-    function addQuantityRow(title = '', pieces = '', hold_qty = '', price = '') {
-      const row = `<tr>
-        <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-        <td><input type="text" class="title" value="${title}" /></td>
-        <td><input type="number" class="pieces" value="${pieces}" /></td>
-        <td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
-        <td><input type="number" step="any" class="price" value="${price}" /></td>
-        <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-      </tr>`;
-      $panel.find('#quantity-repeater tbody').append(row);
-      initQtySortable();
-    }
-
-    function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
-      const opts = <?php echo wp_json_encode( isset($flavor_options) ? $flavor_options : array() ); ?> || [];
-      let optionsHtml = '';
-      opts.forEach(o => { optionsHtml += `<option value="${o.value}" ${flavor === o.value ? 'selected' : ''}>${o.name}</option>`; });
-
-      const row = `<tr>
-        <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-        <td><select class="flavor">${optionsHtml}</select></td>
-        <td><input type="text" class="sku" value="${sku}" /></td>
-        <td><input type="number" class="stock" value="${stock}" /></td>
-        <td><input type="checkbox" class="buy_back_order" ${buyBack ? 'checked' : ''} /></td>
-        <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-      </tr>`;
-      $panel.find('#flavor-repeater tbody').append(row);
-      initFlavorSortable();
-    }
-
-    // ---------- sortables
-    function initFlavorSortable(){
-      const $tb = $panel.find('#flavor-repeater tbody');
-      function fixHelper(e, ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
-      if ($tb.data('ui-sortable')) $tb.sortable('refresh');
-      else $tb.sortable({ handle: '.ms-row-handle', helper: fixHelper, containment: 'parent', axis: 'y', tolerance: 'pointer' });
-    }
-    function initQtySortable(){
-      const $tb = $panel.find('#quantity-repeater tbody');
-      function fixHelper(e, ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
-      if ($tb.data('ui-sortable')) $tb.sortable('refresh');
-      else $tb.sortable({ handle: '.ms-row-handle', helper: fixHelper, containment: 'parent', axis: 'y', tolerance: 'pointer' });
-    }
-    initFlavorSortable();
-    initQtySortable();
-
-    // ---------- row actions
-    $panel
-      .on('click.ms', '.add_quantity_row', function(){ addQuantityRow(); })
-      .on('click.ms', '.add_flavor_row',   function(){ addFlavorRow(); })
-      .on('click.ms', '.remove_row',       function(){ $(this).closest('tr').remove(); });
-
-    // ---------- save on submit
-    $('#post').off('submit.ms').on('submit.ms', function(){
-      const q = [];
-      $panel.find('#quantity-repeater tbody tr').each(function(){
-        q.push({
-          title: $(this).find('.title').val(),
-          pieces: $(this).find('.pieces').val(),
-          hold_qty: $(this).find('.hold_qty').val(),
-          price: $(this).find('.price').val()
-        });
-      });
-      $panel.find('#custom_quantity_data').val(JSON.stringify(q));
-
-      const f = [];
-      $panel.find('#flavor-repeater tbody tr').each(function(){
-        f.push({
-          flavor: $(this).find('.flavor').val(),
-          sku: $(this).find('.sku').val(),
-          stock: $(this).find('.stock').val(),
-          buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
-        });
-      });
-      $panel.find('#custom_flavor_data').val(JSON.stringify(f));
-    });
-
-    // ---------- Select2 (no auto-open to avoid animation loops)
-    function enhance($el, opts){
-      if ($.fn.selectWoo) return $el.selectWoo(opts);
-      if ($.fn.select2)   return $el.select2(opts);
-      return $el;
-    }
-    enhance($panel.find('#bulk-flavor-select'), {
-      ajax:{
-        url: ajaxurl, dataType: 'json', delay: 250,
-        data: params => ({
-          action: 'search_pa_flavors_terms',
-          q: params.term,
-          taxonomy: $panel.find('#current_flavor_taxonomy').val(),
-          security: $panel.find('#ms_admin_terms_nonce').val()
-        }),
-        processResults: data => ({ results: data.data }),
-        cache: true
-      },
-      minimumInputLength: 1,
-      placeholder: 'Search flavors...',
-      width: 'resolve'
-    });
-
-    $panel.on('click.ms', '#bulk-add-btn', function(){
-      $panel.find('#bulk-add-flavors').toggle();
-      // open only if not already open (prevents repeated open/close loops)
-      const $s = $panel.find('#bulk-flavor-select');
-      if ($s.data('select2') && !$('.select2-container--open').length) {
-        // delay one frame so layout settles
-        requestAnimationFrame(()=> $s.select2('open'));
-      }
-    });
-
-    $panel.on('click.ms', '#process-flavor-select', function(){
-      const $sel = $panel.find('#bulk-flavor-select');
-      const selected = $sel.data('select2') ? $sel.select2('data') : [];
-      const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(), 10) || 0;
-      if (!selected.length){ alert('Please select at least one flavor.'); return; }
-
-      const $tbody = $panel.find('#flavor-repeater tbody');
-      selected.forEach(function(f){
-        let exists = false;
-        $tbody.find('select.flavor').each(function(){ if ($(this).val() === f.id) exists = true; });
-        if (!exists){
-          $tbody.append(`
-            <tr>
-              <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-              <td><select class="flavor"><option value="${f.id}" selected>${f.text}</option></select></td>
-              <td><input type="text" class="sku" value="" /></td>
-              <td><input type="number" class="stock" value="${stockQty}" /></td>
-              <td><input type="checkbox" class="buy_back_order" /></td>
-              <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-            </tr>
-          `);
-        }
-      });
-      if ($sel.data('select2')) $sel.val(null).trigger('change');
-      $panel.find('#bulk-flavor-select-stock').val('');
-      initFlavorSortable();
-    });
-
-    // ---------- Export / Import (scoped)
-    $panel
-      .off('.ms-ei')
-      .on('click.ms-ei', '#ms-export-attr-terms', function(e){
-        e.preventDefault();
-        const taxonomy   = $panel.find('#custom_flavor_taxonomy').val() || '';
-        const product_id = parseInt($panel.find('#ms_product_id').val(), 10) || 0;
-        if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
-
-        $.ajax({
-          url: ajaxurl, method: 'POST', dataType: 'json',
-          data: {
-            action: 'ms_export_attr_terms',
-            taxonomy, product_id,
-            security: $panel.find('#ms_admin_terms_nonce').val()
-          },
-          success: function(resp){
-            if (!resp || !resp.success || !resp.data || !resp.data.content){
-              alert(resp && resp.data ? resp.data : 'Export failed.');
-              return;
-            }
-            const fname = resp.data.filename || ('flavors-' + (product_id || 'product') + '.txt');
-            const blob  = new Blob([resp.data.content], {type:'text/plain'});
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = fname;
-            document.body.appendChild(a);
-            a.click(); a.remove(); URL.revokeObjectURL(a.href);
-          },
-          error: function(){ alert('Export failed (AJAX).'); }
-        });
-      })
-      .on('click.ms-ei', '#ms-import-attr-terms', function(e){
-        e.preventDefault();
-        const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
-        if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
-        $panel.find('#ms-import-textarea').val('');
-        $panel.find('#ms-import-modal').css('display','flex');
-      })
-      .on('click.ms-ei', '#ms-import-close', function(){ $panel.find('#ms-import-modal').hide(); })
-      .on('click.ms-ei', '#ms-import-submit', function(){
-        const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
-        let raw = ($panel.find('#ms-import-textarea').val() || '').trim();
-        if (!raw){ alert('<?php echo esc_js(__('Please paste one or more flavors.', 'woocommerce')); ?>'); return; }
-
-        let parts = raw.split(/[|\n\r]+/).map(s => s.trim()).filter(Boolean);
-        if (!parts.length){ alert('<?php echo esc_js(__('No valid flavors found.', 'woocommerce')); ?>'); return; }
-
-        const $btn = $(this).prop('disabled', true);
-
-        $.ajax({
-          url: ajaxurl, method: 'POST', dataType: 'json',
-          data: {
-            action: 'ms_import_attr_terms',
-            taxonomy, names: JSON.stringify(parts),
-            security: $panel.find('#ms_admin_terms_nonce').val()
-          },
-          success: function(resp){
-            $btn.prop('disabled', false);
-            if (!resp || !resp.success || !Array.isArray(resp.data?.terms)){
-              alert(resp && resp.data ? resp.data : 'Import failed.');
-              return;
-            }
-
-            const $tbody = $panel.find('#flavor-repeater tbody');
-            const existing = new Set(); $tbody.find('select.flavor').each(function(){ existing.add($(this).val()); });
-            resp.data.terms.forEach(function(t){
-              if (!t || !t.slug || existing.has(t.slug)) return;
-              $tbody.append(`
+    <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
+    <table id="quantity-repeater" class="widefat">
+        <thead>
+            <tr><th style="width:28px;">↕</th><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+            <?php foreach ($saved_quantities as $quantity) : ?>
                 <tr>
-                  <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-                  <td><select class="flavor"><option value="${t.slug}" selected>${t.name}</option></select></td>
-                  <td><input type="text" class="sku" value="" /></td>
-                  <td><input type="number" class="stock" value="0" /></td>
-                  <td><input type="checkbox" class="buy_back_order" /></td>
-                  <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+                    <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+                    <td><input type="text" class="title" value="<?php echo esc_attr($quantity['title'] ?? ''); ?>" /></td>
+                    <td><input type="number" class="pieces" value="<?php echo esc_attr($quantity['pieces'] ?? ''); ?>" /></td>
+                    <td><input type="number" class="hold_qty" value="<?php echo esc_attr($quantity['hold_qty'] ?? ''); ?>" /></td>
+                    <td><input type="number" step="any" class="price" value="<?php echo esc_attr($quantity['price'] ?? ''); ?>" /></td>
+                    <td><button type="button" class="button remove_row"><?php esc_html_e('Remove', 'woocommerce'); ?></button></td>
                 </tr>
-              `);
-              existing.add(t.slug);
-            });
-            $panel.find('#ms-import-modal').hide();
-            initFlavorSortable();
-          },
-          error: function(){ $btn.prop('disabled', false); alert('Import failed (AJAX).'); }
-        });
-      });
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+    <button type="button" class="button add_quantity_row"><?php esc_html_e('Add Quantity', 'woocommerce'); ?></button>
 
-    // ---------- Taxonomy field show/hide (gated)
-    $ptype.off('change.ms-tax').on('change.ms-tax', function(){
-      $('.custom_flavor_taxonomy_field').toggle(isMS());
-    }).trigger('change');
+    <p style="margin-top:14px;"><strong><?php esc_html_e('Flavor Options', 'woocommerce'); ?></strong></p>
+    <div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
+        <button type="button" class="button" id="bulk-add-btn"><?php esc_html_e('Bulk Add', 'woocommerce'); ?></button>
+        <button type="button" class="button" id="ms-export-attr-terms"><?php esc_html_e('Export', 'woocommerce'); ?></button>
+        <button type="button" class="button" id="ms-import-attr-terms"><?php esc_html_e('Import', 'woocommerce'); ?></button>
+    </div>
 
-    // when changing attribute taxonomy inside our panel
-    $panel.off('change.ms-tax', '#custom_flavor_taxonomy').on('change.ms-tax', '#custom_flavor_taxonomy', function(){
-      if ($panel.find('#flavor-repeater tbody tr').length){
-        if (!confirm('<?php echo esc_js( 'Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?' ); ?>')){
-          this.value = this.defaultValue || '';
-          return false;
-        }
+    <div id="ms-import-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
+        <div style="background:#fff; width:640px; max-width:95vw; padding:18px 18px 14px; border-radius:10px; position:relative;">
+            <button type="button" id="ms-import-close" class="button" style="position:absolute; right:10px; top:10px;">×</button>
+            <h3 style="margin:0 0 10px;"><?php esc_html_e('Import Flavors to Selected Attribute', 'woocommerce'); ?></h3>
+            <p style="margin:6px 0 10px;"><?php esc_html_e('Paste one or more flavor names separated by "|" or new lines. Missing flavors will be created.', 'woocommerce'); ?></p>
+            <textarea id="ms-import-textarea" rows="8" style="width:100%;"></textarea>
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+                <button type="button" class="button button-primary" id="ms-import-submit"><?php esc_html_e('Import Now', 'woocommerce'); ?></button>
+            </div>
+        </div>
+    </div>
+
+    <p class="form-field show_if_multiple_selection">
+        <label for="split_flavor_mode">
+            <input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked(get_post_meta($product_id, '_split_flavor_enabled', true), 'yes'); ?> />
+            <?php esc_html_e('Enable Split Flavor Mode', 'woocommerce'); ?>
+        </label>
+    </p>
+
+    <div id="bulk-add-flavors" style="display:none;margin-top:10px;padding:10px;border:1px solid #ccc;">
+        <p><strong><?php esc_html_e('Bulk Add Flavors (Search & Select)', 'woocommerce'); ?></strong></p>
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
+            <select id="bulk-flavor-select" multiple="multiple" style="width:350px;"></select>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
+                <input type="number" id="bulk-flavor-select-stock" placeholder="Stock Qty" min="0" style="width:100px;padding:5px;" />
+                <button type="button" class="button" id="process-flavor-select"><?php esc_html_e('Add Bulk Flavors', 'woocommerce'); ?></button>
+            </div>
+        </div>
+    </div>
+
+    <table id="flavor-repeater" class="widefat">
+        <thead>
+            <tr>
+                <th style="width:28px;">↕</th>
+                <th><?php esc_html_e('Flavor', 'woocommerce'); ?></th>
+                <th><?php esc_html_e('SKU', 'woocommerce'); ?></th>
+                <th><?php esc_html_e('Stock Qty', 'woocommerce'); ?></th>
+                <th><input type="checkbox" id="buy_back_order_all" /> <?php esc_html_e('Buy Back', 'woocommerce'); ?></th>
+                <th><?php esc_html_e('Action', 'woocommerce'); ?></th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($saved_flavors as $flavor) : ?>
+                <tr>
+                    <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+                    <td>
+                        <select class="flavor">
+                            <?php foreach ($flavors as $flavor_term) : ?>
+                                <option value="<?php echo esc_attr($flavor_term->slug); ?>" <?php selected($flavor['flavor'] ?? '', $flavor_term->slug); ?>>
+                                    <?php echo esc_html($flavor_term->name); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                    <td><input type="text" class="sku"   value="<?php echo esc_attr($flavor['sku'] ?? ''); ?>" /></td>
+                    <td><input type="number" class="stock" value="<?php echo esc_attr($flavor['stock'] ?? ''); ?>" /></td>
+                    <td><input type="checkbox" class="buy_back_order" <?php checked(($flavor['buy_back_order'] ?? 'no') === 'yes'); ?> /></td>
+                    <td><button type="button" class="button remove_row"><?php esc_html_e('Remove', 'woocommerce'); ?></button></td>
+                </tr>
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+
+    <button type="button" class="button add_flavor_row"><?php esc_html_e('Add Flavor', 'woocommerce'); ?></button>
+
+    <input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
+    <input type="hidden" id="custom_flavor_data"   name="custom_flavor_data"   value="">
+    <input type="hidden" id="current_flavor_taxonomy" value="<?php echo esc_attr($taxonomy); ?>" />
+    <input type="hidden" id="ms_product_id" value="<?php echo (int) $product_id; ?>">
+    <input type="hidden" id="ms_admin_terms_nonce" value="<?php echo esc_attr($admin_terms_nonce); ?>" />
+
+    <!-- Admin JS (scoped + boot-guarded) -->
+    <script>
+    jQuery(function($){
+      const $panel  = $('#custom_variations_data');
+      const $ptype  = $('#product-type');
+      const BOOT_KEY = 'msBooted';
+      if (!$panel.length) return;
+
+      function destroyMS(){
+        $('#post').off('.ms');
+        $panel.off('.ms .ms-ei .ms-tax');
+        $ptype.off('.ms-boot .ms-ei .ms-tax');
+        $panel.removeData(BOOT_KEY);
       }
-      $panel.find('#flavor-repeater tbody').empty();
-      $panel.find('#custom_flavor_data').val('');
-      $panel.find('#bulk-flavor-select').val(null).trigger('change');
-      $panel.find('#bulk-flavor-select-stock').val('');
-      this.defaultValue = this.value;
+      function initMS(){
+        if ($panel.data(BOOT_KEY)) return;
+        $panel.data(BOOT_KEY, true);
+
+        // builders
+        function addQuantityRow(title='', pieces='', hold_qty='', price=''){
+          const row = `<tr>
+            <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+            <td><input type="text" class="title" value="${title}" /></td>
+            <td><input type="number" class="pieces" value="${pieces}" /></td>
+            <td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
+            <td><input type="number" step="any" class="price" value="${price}" /></td>
+            <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+          </tr>`;
+          $panel.find('#quantity-repeater tbody').append(row);
+          initQtySortable();
+        }
+        function addFlavorRow(flavor='', sku='', stock='', buyBack=false){
+          const opts = <?php echo wp_json_encode($flavor_options); ?>;
+          let optionsHtml = '';
+          opts.forEach(o => { optionsHtml += `<option value="${o.value}" ${flavor===o.value?'selected':''}>${o.name}</option>`; });
+          const row = `<tr>
+            <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+            <td><select class="flavor">${optionsHtml}</select></td>
+            <td><input type="text" class="sku" value="${sku}" /></td>
+            <td><input type="number" class="stock" value="${stock}" /></td>
+            <td><input type="checkbox" class="buy_back_order" ${buyBack?'checked':''} /></td>
+            <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+          </tr>`;
+          $panel.find('#flavor-repeater tbody').append(row);
+          initFlavorSortable();
+        }
+
+        // sortables
+        function initFlavorSortable(){
+          const $tb = $panel.find('#flavor-repeater tbody');
+          function fixHelper(e,ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
+          if ($tb.data('ui-sortable')) $tb.sortable('refresh');
+          else $tb.sortable({handle:'.ms-row-handle', helper:fixHelper, containment:'parent', axis:'y', tolerance:'pointer'});
+        }
+        function initQtySortable(){
+          const $tb = $panel.find('#quantity-repeater tbody');
+          function fixHelper(e,ui){ ui.children().each(function(){ $(this).width($(this).width()); }); return ui; }
+          if ($tb.data('ui-sortable')) $tb.sortable('refresh');
+          else $tb.sortable({handle:'.ms-row-handle', helper:fixHelper, containment:'parent', axis:'y', tolerance:'pointer'});
+        }
+        initFlavorSortable(); initQtySortable();
+
+        // row btns
+        $panel
+          .on('click.ms', '.add_quantity_row', () => addQuantityRow())
+          .on('click.ms', '.add_flavor_row',   () => addFlavorRow())
+          .on('click.ms', '.remove_row', function(){ $(this).closest('tr').remove(); });
+
+        // save hidden fields on submit
+        $('#post').off('submit.ms').on('submit.ms', function(){
+          const q=[], f=[];
+          $panel.find('#quantity-repeater tbody tr').each(function(){
+            q.push({
+              title: $(this).find('.title').val(),
+              pieces: $(this).find('.pieces').val(),
+              hold_qty: $(this).find('.hold_qty').val(),
+              price: $(this).find('.price').val()
+            });
+          });
+          $panel.find('#custom_quantity_data').val(JSON.stringify(q));
+          $panel.find('#flavor-repeater tbody tr').each(function(){
+            f.push({
+              flavor: $(this).find('.flavor').val(),
+              sku: $(this).find('.sku').val(),
+              stock: $(this).find('.stock').val(),
+              buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
+            });
+          });
+          $panel.find('#custom_flavor_data').val(JSON.stringify(f));
+        });
+
+        // Select2 (no auto-open loops)
+        function enhance($el, opts){
+          if ($.fn.selectWoo) return $el.selectWoo(opts);
+          if ($.fn.select2)   return $el.select2(opts);
+          return $el;
+        }
+        enhance($panel.find('#bulk-flavor-select'), {
+          ajax:{
+            url: ajaxurl, dataType:'json', delay:250,
+            data: p => ({ action:'search_pa_flavors_terms', q:p.term, taxonomy: $panel.find('#current_flavor_taxonomy').val(), security: $panel.find('#ms_admin_terms_nonce').val() }),
+            processResults: d => ({ results: d.data }),
+            cache:true
+          },
+          minimumInputLength:1, placeholder:'Search flavors...', width:'resolve'
+        });
+
+        $panel.on('click.ms', '#bulk-add-btn', function(){
+          $panel.find('#bulk-add-flavors').toggle();
+          const $s = $panel.find('#bulk-flavor-select');
+          if ($s.data('select2') && !$('.select2-container--open').length) {
+            requestAnimationFrame(()=> $s.select2('open'));
+          }
+        });
+
+        $panel.on('click.ms', '#process-flavor-select', function(){
+          const $sel = $panel.find('#bulk-flavor-select');
+          const selected = $sel.data('select2') ? $sel.select2('data') : [];
+          const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(),10) || 0;
+          if (!selected.length){ alert('Please select at least one flavor.'); return; }
+          const $tbody = $panel.find('#flavor-repeater tbody');
+          selected.forEach(function(f){
+            let exists = false;
+            $tbody.find('select.flavor').each(function(){ if ($(this).val() === f.id) exists = true; });
+            if (!exists){
+              $tbody.append(`<tr>
+                <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+                <td><select class="flavor"><option value="${f.id}" selected>${f.text}</option></select></td>
+                <td><input type="text" class="sku" value="" /></td>
+                <td><input type="number" class="stock" value="${stockQty}" /></td>
+                <td><input type="checkbox" class="buy_back_order" /></td>
+                <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+              </tr>`);
+            }
+          });
+          if ($sel.data('select2')) $sel.val(null).trigger('change');
+          $panel.find('#bulk-flavor-select-stock').val('');
+          initFlavorSortable();
+        });
+
+        // Export / Import
+        $panel
+          .on('click.ms-ei', '#ms-export-attr-terms', function(e){
+            e.preventDefault();
+            const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
+            const product_id = parseInt($panel.find('#ms_product_id').val(), 10) || 0;
+            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+            $.ajax({
+              url: ajaxurl, method:'POST', dataType:'json',
+              data:{ action:'ms_export_attr_terms', taxonomy, product_id, security:$panel.find('#ms_admin_terms_nonce').val() },
+              success: function(resp){
+                if (!resp?.success || !resp.data?.content){ alert(resp?.data || 'Export failed.'); return; }
+                const fname = resp.data.filename || ('flavors-' + (product_id || 'product') + '.txt');
+                const blob  = new Blob([resp.data.content], {type:'text/plain'});
+                const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname;
+                document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+              },
+              error: function(){ alert('Export failed (AJAX).'); }
+            });
+          })
+          .on('click.ms-ei', '#ms-import-attr-terms', function(e){
+            e.preventDefault();
+            const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
+            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+            $panel.find('#ms-import-textarea').val('');
+            $panel.find('#ms-import-modal').css('display','flex');
+          })
+          .on('click.ms-ei', '#ms-import-close', function(){ $panel.find('#ms-import-modal').hide(); })
+          .on('click.ms-ei', '#ms-import-submit', function(){
+            const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
+            let raw = ($panel.find('#ms-import-textarea').val() || '').trim();
+            if (!raw){ alert('<?php echo esc_js(__('Please paste one or more flavors.', 'woocommerce')); ?>'); return; }
+            let parts = raw.split(/[|\n\r]+/).map(s=>s.trim()).filter(Boolean);
+            if (!parts.length){ alert('<?php echo esc_js(__('No valid flavors found.', 'woocommerce')); ?>'); return; }
+            const $btn = $(this).prop('disabled', true);
+            $.ajax({
+              url: ajaxurl, method:'POST', dataType:'json',
+              data:{ action:'ms_import_attr_terms', taxonomy, names: JSON.stringify(parts), security:$panel.find('#ms_admin_terms_nonce').val() },
+              success: function(resp){
+                $btn.prop('disabled', false);
+                if (!resp?.success || !Array.isArray(resp.data?.terms)){ alert(resp?.data || 'Import failed.'); return; }
+                const $tbody = $panel.find('#flavor-repeater tbody');
+                const existing = new Set(); $tbody.find('select.flavor').each(function(){ existing.add($(this).val()); });
+                resp.data.terms.forEach(function(t){
+                  if (!t || !t.slug || existing.has(t.slug)) return;
+                  $tbody.append(`<tr>
+                    <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+                    <td><select class="flavor"><option value="${t.slug}" selected>${t.name}</option></select></td>
+                    <td><input type="text" class="sku" value="" /></td>
+                    <td><input type="number" class="stock" value="0" /></td>
+                    <td><input type="checkbox" class="buy_back_order" /></td>
+                    <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+                  </tr>`);
+                  existing.add(t.slug);
+                });
+                $panel.find('#ms-import-modal').hide();
+                initFlavorSortable();
+              },
+              error: function(){ $btn.prop('disabled', false); alert('Import failed (AJAX).'); }
+            });
+          });
+
+        // taxonomy field change inside our panel
+        $panel.off('change.ms-tax', '#custom_flavor_taxonomy').on('change.ms-tax', '#custom_flavor_taxonomy', function(){
+          if ($panel.find('#flavor-repeater tbody tr').length){
+            if (!confirm('<?php echo esc_js('Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?'); ?>')){
+              this.value = this.defaultValue || ''; return false;
+            }
+          }
+          $panel.find('#flavor-repeater tbody').empty();
+          $panel.find('#custom_flavor_data').val('');
+          $panel.find('#bulk-flavor-select').val(null).trigger('change');
+          $panel.find('#bulk-flavor-select-stock').val('');
+          this.defaultValue = this.value;
+        });
+      } // initMS
+
+      // Boot (we are already on an MS product here) and re-init if type toggled
+      initMS();
+      $ptype.off('change.ms-boot').on('change.ms-boot', function(){ destroyMS(); if ($(this).val()==='multiple_selection') initMS(); });
     });
-  }
+    </script>
 
-  // initial boot and re-eval on product type change
-  initMS();
-  $ptype.off('change.ms-boot').on('change.ms-boot', function(){ destroyMS(); initMS(); });
+    <style>
+      #flavor-repeater .ms-drag, #quantity-repeater .ms-drag { width:28px; text-align:center; }
+      .ms-row-handle{ cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
+      .ms-row-handle:hover{ opacity:1; }
+      #flavor-repeater tbody tr.ui-sortable-helper,
+      #quantity-repeater tbody tr.ui-sortable-helper{ background:#fffbe6; }
+    </style>
+
+    <?php
+    echo '</div></div>'; // options_group + panel
 });
-</script>
 
-
-
-
-<style>
-	#flavor-repeater .ms-drag { width:28px; text-align:center; }
-	.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
-	.ms-row-handle:hover { opacity:1; }
-	#flavor-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
-
-	#quantity-repeater .ms-drag { width:28px; text-align:center; }
-	.ms-row-handle { cursor:move; display:inline-block; font-size:18px; line-height:1; opacity:.6; }
-	.ms-row-handle:hover { opacity:1; }
-	#quantity-repeater tbody tr.ui-sortable-helper { background:#fffbe6; }
-
-</style>
-	<?php
-} );
 
 /**
  * Export ONLY this product's assigned flavor names (one per line) as a .txt file.
@@ -1031,28 +928,20 @@ add_action('wp_ajax_ms_import_attr_terms', function () {
 // Ensure WooCommerce's SelectWoo is available on product edit screens
 add_action('admin_enqueue_scripts', function ($hook) {
     if ($hook !== 'post.php' && $hook !== 'post-new.php') return;
-
-    // Safely detect current screen & post type
     $screen = function_exists('get_current_screen') ? get_current_screen() : null;
-    $is_product = false;
+    if (!$screen || $screen->post_type !== 'product') return;
 
-    if ($screen && isset($screen->post_type)) {
-        $is_product = ($screen->post_type === 'product');
-    } elseif (isset($_GET['post'])) {
-        $pt = get_post_type(absint($_GET['post']));
-        $is_product = ($pt === 'product');
+    $post_id = isset($_GET['post']) ? absint($_GET['post']) : 0;
+    $product = $post_id ? wc_get_product($post_id) : null;
+    $is_ms   = ($product && $product->get_type() === 'multiple_selection');
+
+    if ($is_ms) {
+        if (wp_script_is('selectWoo', 'registered')) wp_enqueue_script('selectWoo');
+        if (wp_style_is('select2',   'registered')) wp_enqueue_style('select2');
+        wp_enqueue_script('jquery-ui-sortable');
     }
-
-    if ($is_product) {
-        // WooCommerce registers these; style handle is still 'select2'
-        wp_enqueue_script('selectWoo');
-        wp_enqueue_style('select2');
-    }
-
-	// Also need sortable for drag & drop
-	wp_enqueue_script('jquery-ui-sortable');
-
 });
+
 
 /**
  * Save panel data (taxonomy and custom data)
