@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.8.4
+ * Version: 2.8.5
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.4' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.5' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -392,6 +392,11 @@ add_action( 'woocommerce_product_data_panels', function() {
 			'hide_empty' => false,
 		)
 	) : array();
+
+	if ( is_wp_error( $flavors ) ) {
+		$flavors = array(); // ← prevent fatals when taxonomy is missing/invalid
+	}
+	
 	$saved_quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
 	if ( ! is_array( $saved_quantities ) ) {
 		$saved_quantities = array();
@@ -566,6 +571,17 @@ add_action( 'woocommerce_product_data_panels', function() {
 		</div>
 	</div>
 
+<?php
+// Build safe options ONCE (prevents 500s when taxonomy is missing/invalid)
+$flavor_options = array();
+if ( isset( $flavors ) && ! is_wp_error( $flavors ) && is_array( $flavors ) ) {
+    foreach ( $flavors as $t ) {
+        if ( $t && ! is_wp_error( $t ) ) {
+            $flavor_options[] = array( 'value' => $t->slug, 'name' => $t->name );
+        }
+    }
+}
+?>
 <script>
 jQuery(function($){
   const $panel = $('#custom_variations_data');
@@ -590,12 +606,14 @@ jQuery(function($){
       $panel.find('#quantity-repeater tbody').append(row);
       msInitQuantitySortable();
     }
+
     function addFlavorRow(flavor = '', sku = '', stock = '', buyBack = false) {
-      const flavorOptions = <?php echo wp_json_encode( array_map( function( $flavor_term ) {
-        return array( 'value' => $flavor_term->slug, 'name' => $flavor_term->name );
-      }, $flavors ) ); ?>;
+      // SAFE: use prebuilt PHP array
+      const flavorOptions = <?php echo wp_json_encode( $flavor_options ); ?> || [];
       let optionsHtml = '';
-      flavorOptions.forEach(o => { optionsHtml += `<option value="${o.value}" ${flavor === o.value ? 'selected' : ''}>${o.name}</option>`; });
+      flavorOptions.forEach(o => {
+        optionsHtml += `<option value="${o.value}" ${flavor === o.value ? 'selected' : ''}>${o.name}</option>`;
+      });
       const row = `<tr>
         <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
         <td><select class="flavor">${optionsHtml}</select></td>
@@ -834,6 +852,7 @@ jQuery(function($){
   $('#product-type').off('change.ms-ei').on('change.ms-ei', bindEI);
 });
 </script>
+
 
 
 <style>
