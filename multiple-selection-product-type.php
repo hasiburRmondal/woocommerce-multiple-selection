@@ -25,6 +25,32 @@ define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
+// 'signed' (Pattern A) or 'token' (Pattern B)
+if (!defined('MS_CART_RESTORE_MODE')) {
+    define('MS_CART_RESTORE_MODE', 'token'); // default to robust tokenized restore
+}
+
+function ms_is_ms_product($pid){ $p = wc_get_product($pid); return $p && $p->get_type()==='multiple_selection'; }
+
+function ms_restore_add_line($line){
+    $pid = absint($line['product_id'] ?? 0);
+    $qty = max(1, (int)($line['quantity'] ?? 1));
+    $sel = $line['custom_selection_data'] ?? null;
+
+    if (!$pid || !wc_get_product($pid)) return false;
+
+    if (ms_is_ms_product($pid)) {
+        if (!is_array($sel) || !isset($sel['key'], $sel['flavors'])) return false;
+        WC()->cart->add_to_cart($pid, $qty, 0, [], [
+            'custom_selection_data' => $sel,
+            'unique_key'            => md5(wp_json_encode($sel)),
+        ]);
+        return true;
+    }
+    WC()->cart->add_to_cart($pid, $qty);
+    return true;
+}
+
 
 /**
  * Load textdomain
@@ -1435,6 +1461,26 @@ add_filter( 'woocommerce_add_to_cart_validation', function( $passed, $product_id
 	return $passed;
 }, 10, 3 );
 
+add_filter('woocommerce_add_to_cart_validation', function($passed, $product_id, $qty){
+    $product = wc_get_product($product_id);
+    if (!$product || $product->get_type() !== 'multiple_selection') return $passed;
+
+    $payload = isset($_POST['custom_selection_data']) ? json_decode(stripslashes($_POST['custom_selection_data']), true) : null;
+    if (!is_array($payload) || !isset($payload['key'])) return $passed;
+
+    $qs = get_post_meta($product_id, '_custom_quantity_data', true);
+    $qs = is_array($qs) ? $qs : [];
+    $row = $qs[$payload['key']] ?? null;
+    $row_price = isset($row['price']) ? (float) $row['price'] : null;
+
+    if ($row_price === null || $row_price <= 0) {
+        wc_add_notice(__('This option is not priced. Please choose another.', 'woocommerce'), 'error');
+        return false;
+    }
+    return $passed;
+}, 9, 3);
+
+
 /**
  * Legacy/secondary validation hook from original code kept but disabled by default.
  * To re-enable, define('MS_ENABLE_LEGACY_VALIDATION', true) in wp-config.php.
@@ -1480,27 +1526,25 @@ add_action( 'woocommerce_checkout_process', function() {
 /**
  * Price from selected quantity tier
  */
-add_action( 'woocommerce_before_calculate_totals', function( $cart ) {
-	if ( is_admin() && ! defined( 'DOING_AJAX' ) ) {
-		return;
-	}
-	foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
-		if ( isset( $cart_item['data'] ) && 'multiple_selection' === $cart_item['data']->get_type() ) {
-			if ( isset( $cart_item['custom_selection_data'] ) ) {
-				$product_id = $cart_item['product_id'];
-				$quantities = get_post_meta( $product_id, '_custom_quantity_data', true );
-				if ( ! is_array( $quantities ) ) {
-					$quantities = array();
-				}
-				$key = $cart_item['custom_selection_data']['key'] ?? null;
-				if ( isset( $quantities[ $key ] ) ) {
-					$price = floatval( $quantities[ $key ]['price'] );
-					$cart_item['data']->set_price( $price );
-				}
-			}
-		}
-	}
-} );
+add_action('woocommerce_before_calculate_totals', function($cart){
+    if (is_admin() && !defined('DOING_AJAX')) return;
+    foreach ($cart->get_cart() as $ci_key => $ci) {
+        if (!isset($ci['data']) || $ci['data']->get_type() !== 'multiple_selection') continue;
+        $key = $ci['custom_selection_data']['key'] ?? null;
+        if ($key === null) continue;
+        $qs = get_post_meta($ci['product_id'], '_custom_quantity_data', true);
+        $qs = is_array($qs) ? $qs : [];
+        $row_price = isset($qs[$key]['price']) ? (float) $qs[$key]['price'] : null;
+        if ($row_price === null || $row_price <= 0) {
+            wc_add_notice(__('One selected option is not priced. Please update your cart.', 'woocommerce'), 'error');
+            // You can choose to set a fallback or leave current price (safer to block at validation).
+            // $ci['data']->set_price( max(0.01, (float)$ci['data']->get_regular_price() ) );
+        } else {
+            $ci['data']->set_price($row_price);
+        }
+    }
+}, 20);
+
 
 /**
  * Flavor name splitting utility
@@ -2235,6 +2279,59 @@ add_action( 'init', function() {
 		}
 	}
 }, 20 );
+
+
+// Pattern A: Signed payload in URL (enable if MS_CART_RESTORE_MODE === 'signed')
+function ms_build_restore_url(array $lines){
+    $json = wp_json_encode($lines);
+    $data = rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
+    $sig  = hash_hmac('sha256', $data, AUTH_SALT);
+    return add_query_arg(['ms_restore'=>'1','ms_data'=>$data,'ms_sig'=>$sig], wc_get_cart_url());
+}
+add_action('template_redirect', function(){
+    if (MS_CART_RESTORE_MODE !== 'signed') return;
+    if (empty($_GET['ms_restore']) || empty($_GET['ms_data']) || empty($_GET['ms_sig'])) return;
+
+    $data = sanitize_text_field($_GET['ms_data']);
+    $sig  = sanitize_text_field($_GET['ms_sig']);
+    if (!hash_equals(hash_hmac('sha256', $data, AUTH_SALT), $sig)) {
+        wc_add_notice(__('Invalid restore link.', 'woocommerce'), 'error');
+        wp_safe_redirect(wc_get_cart_url()); exit;
+    }
+    $json  = base64_decode(strtr($data, '-_', '+/'));
+    $lines = json_decode($json, true);
+    if (!is_array($lines)) { wc_add_notice(__('Could not restore cart.', 'woocommerce'), 'error'); wp_safe_redirect(wc_get_cart_url()); exit; }
+
+    WC()->cart->empty_cart();
+    foreach($lines as $line){ ms_restore_add_line($line); }
+
+    if (WC()->cart->is_empty()) wc_add_notice(__('Please reconfigure your item.', 'woocommerce'), 'notice');
+    wp_safe_redirect(wc_get_cart_url()); exit;
+});
+
+// Pattern B: Tokenized lookup (enable if MS_CART_RESTORE_MODE === 'token')
+function ms_save_cart_snapshot(array $lines){
+    $token = wp_generate_uuid4();
+    set_transient('ms_restore_'.$token, $lines, WEEK_IN_SECONDS);
+    return add_query_arg(['ms_restore_token'=>$token], wc_get_cart_url());
+}
+
+add_action('template_redirect', function(){
+    if (MS_CART_RESTORE_MODE !== 'token') return;
+    if (empty($_GET['ms_restore_token'])) return;
+
+    $token = sanitize_text_field($_GET['ms_restore_token']);
+    $lines = get_transient('ms_restore_'.$token);
+    delete_transient('ms_restore_'.$token);
+
+    if (!is_array($lines)) { wc_add_notice(__('Restore link expired.', 'woocommerce'), 'error'); wp_safe_redirect(wc_get_cart_url()); exit; }
+
+    WC()->cart->empty_cart();
+    foreach($lines as $line){ ms_restore_add_line($line); }
+
+    if (WC()->cart->is_empty()) wc_add_notice(__('Please reconfigure your item.', 'woocommerce'), 'notice');
+    wp_safe_redirect(wc_get_cart_url()); exit;
+});
 
 
 
