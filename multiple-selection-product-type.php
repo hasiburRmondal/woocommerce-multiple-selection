@@ -1354,6 +1354,17 @@ add_filter( 'woocommerce_add_cart_item_data', function( $cart_item_data, $produc
 	return $cart_item_data;
 }, 10, 3 );
 
+// Ensure custom_selection_data survives session/restore
+add_filter('woocommerce_get_cart_item_from_session', function ($item, $values, $key) {
+    if (!empty($values['custom_selection_data']) && is_array($values['custom_selection_data'])) {
+        $item['custom_selection_data'] = $values['custom_selection_data'];
+        // keep your unique key stable
+        $item['unique_key'] = md5(wp_json_encode($values['custom_selection_data']));
+    }
+    return $item;
+}, 10, 3);
+
+
 /**
  * Primary add_to_cart validation (kept intact, enhanced)
  */
