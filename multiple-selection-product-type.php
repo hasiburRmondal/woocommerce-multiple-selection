@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.9.0
+ * Version: 2.9.1
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.0' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.1' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -469,18 +469,35 @@ add_action('woocommerce_product_data_panels', function () {
     <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
     <table id="quantity-repeater" class="widefat">
         <thead>
-            <tr><th style="width:28px;">↕</th><th>Title</th><th>Display Flavor</th><th>Qty/Flavor</th><th>Price</th><th>Action</th></tr>
+            <tr>
+				<th style="width:28px;">↕</th>
+				<th>Title</th>
+				<th>Display Flavor</th>
+				<th>Qty/Flavor</th>
+				<th>Regular Price</th><th>Price</th>
+			    <th>
+					<?php
+						/* show weight unit in header */
+						$wu = get_option('woocommerce_weight_unit','kg');
+						printf(esc_html__('Weight (%s)','woocommerce'), esc_html($wu));
+					?>
+				</th>
+				<th>Action</th>
+			</tr>
         </thead>
         <tbody>
             <?php foreach ($saved_quantities as $quantity) : ?>
-                <tr>
-                    <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-                    <td><input type="text" class="title" value="<?php echo esc_attr($quantity['title'] ?? ''); ?>" /></td>
-                    <td><input type="number" class="pieces" value="<?php echo esc_attr($quantity['pieces'] ?? ''); ?>" /></td>
-                    <td><input type="number" class="hold_qty" value="<?php echo esc_attr($quantity['hold_qty'] ?? ''); ?>" /></td>
-                    <td><input type="number" step="any" class="price" value="<?php echo esc_attr($quantity['price'] ?? ''); ?>" /></td>
-                    <td><button type="button" class="button remove_row"><?php esc_html_e('Remove', 'woocommerce'); ?></button></td>
-                </tr>
+				<tr>
+				<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+				<td><input type="text" class="title" value="<?php echo esc_attr($quantity['title'] ?? ''); ?>" /></td>
+				<td><input type="number" class="pieces" value="<?php echo esc_attr($quantity['pieces'] ?? ''); ?>" /></td>
+				<td><input type="number" class="hold_qty" value="<?php echo esc_attr($quantity['hold_qty'] ?? ''); ?>" /></td>
+				<td><input type="number" step="any" class="regular_price" value="<?php echo esc_attr($quantity['regular_price'] ?? ''); ?>" /></td>
+				<td><input type="number" step="any" class="price" value="<?php echo esc_attr($quantity['price'] ?? ''); ?>" /></td>
+				<td><input type="number" step="any" class="weight" value="<?php echo esc_attr($quantity['weight'] ?? ''); ?>" /></td>
+				<td><button type="button" class="button remove_row"><?php esc_html_e('Remove','woocommerce'); ?></button></td>
+				</tr>
+
             <?php endforeach; ?>
         </tbody>
     </table>
@@ -583,18 +600,22 @@ add_action('woocommerce_product_data_panels', function () {
         $panel.data(BOOT_KEY, true);
 
         // builders
-        function addQuantityRow(title='', pieces='', hold_qty='', price=''){
-          const row = `<tr>
-            <td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
-            <td><input type="text" class="title" value="${title}" /></td>
-            <td><input type="number" class="pieces" value="${pieces}" /></td>
-            <td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
-            <td><input type="number" step="any" class="price" value="${price}" /></td>
-            <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
-          </tr>`;
-          $panel.find('#quantity-repeater tbody').append(row);
-          initQtySortable();
-        }
+		function addQuantityRow(title='', pieces='', hold_qty='', price='', regular_price='', weight=''){
+		const row = `<tr>
+			<td class="ms-drag"><span class="ms-row-handle" title="Drag to reorder">⋮⋮</span></td>
+			<td><input type="text" class="title" value="${title}" /></td>
+			<td><input type="number" class="pieces" value="${pieces}" /></td>
+			<td><input type="number" class="hold_qty" value="${hold_qty}" /></td>
+			<td><input type="number" step="any" class="regular_price" value="${regular_price}" /></td>
+			<td><input type="number" step="any" class="price" value="${price}" /></td>
+			<td><input type="number" step="any" class="weight" value="${weight}" /></td>
+			<td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
+		</tr>`;
+		$panel.find('#quantity-repeater tbody').append(row);
+		initQtySortable();
+		}
+
+
         function addFlavorRow(flavor='', sku='', stock='', buyBack=false){
           const opts = <?php echo wp_json_encode($flavor_options); ?>;
           let optionsHtml = '';
@@ -637,10 +658,12 @@ add_action('woocommerce_product_data_panels', function () {
           const q=[], f=[];
           $panel.find('#quantity-repeater tbody tr').each(function(){
             q.push({
-              title: $(this).find('.title').val(),
-              pieces: $(this).find('.pieces').val(),
-              hold_qty: $(this).find('.hold_qty').val(),
-              price: $(this).find('.price').val()
+				title: $(this).find('.title').val(),
+				pieces: $(this).find('.pieces').val(),
+				hold_qty: $(this).find('.hold_qty').val(),
+				regular_price: $(this).find('.regular_price').val(),
+				price: $(this).find('.price').val(),
+				weight: $(this).find('.weight').val()
             });
           });
           $panel.find('#custom_quantity_data').val(JSON.stringify(q));
@@ -978,12 +1001,29 @@ add_action( 'woocommerce_process_product_meta', function( $post_id ) {
 		update_post_meta( $post_id, '_custom_flavor_taxonomy', sanitize_text_field( wp_unslash( $_POST['custom_flavor_taxonomy'] ) ) );
 	}
 
-	if ( isset( $_POST['custom_quantity_data'] ) ) {
-		$data = json_decode( stripslashes( $_POST['custom_quantity_data'] ), true );
-		if ( ! is_array( $data ) ) {
-			$data = array();
+	// if ( isset( $_POST['custom_quantity_data'] ) ) {
+	// 	$data = json_decode( stripslashes( $_POST['custom_quantity_data'] ), true );
+	// 	if ( ! is_array( $data ) ) {
+	// 		$data = array();
+	// 	}
+	// 	update_post_meta( $post_id, '_custom_quantity_data', wc_clean( $data ) );
+	// }
+
+	if (isset($_POST['custom_quantity_data'])) {
+		$raw = json_decode(stripslashes($_POST['custom_quantity_data']), true);
+		$raw = is_array($raw) ? $raw : [];
+		$clean = [];
+		foreach ($raw as $row) {
+		$clean[] = [
+			'title'         => sanitize_text_field($row['title'] ?? ''),
+			'pieces'        => (int) ($row['pieces'] ?? 0),
+			'hold_qty'      => (int) ($row['hold_qty'] ?? 0),
+			'regular_price' => (isset($row['regular_price']) && $row['regular_price'] !== '') ? (float) $row['regular_price'] : '',
+			'price'         => (isset($row['price']) && $row['price'] !== '') ? (float) $row['price'] : 0,
+			'weight'        => (isset($row['weight']) && $row['weight'] !== '') ? (float) $row['weight'] : '',
+		];
 		}
-		update_post_meta( $post_id, '_custom_quantity_data', wc_clean( $data ) );
+		update_post_meta($post_id, '_custom_quantity_data', $clean);
 	}
 
 	if ( isset( $_POST['custom_flavor_data'] ) ) {
@@ -1137,8 +1177,17 @@ add_action( 'woocommerce_single_product_summary', function() {
 		<div class="quantity-tabs" style="margin-bottom:20px;">
 			<p><?php esc_html_e( 'Select Quantity option', 'woocommerce' ); ?></p>
 			<?php foreach ( $quantities as $key => $qty ) : ?>
-				<button type="button" class="qty-tab" data-key="<?php echo esc_attr( $key ); ?>" data-pieces="<?php echo esc_attr( $qty['pieces'] ?? '' ); ?>" data-price="<?php echo esc_attr( $qty['price'] ?? '' ); ?>" style="margin-right:10px;padding:8px 16px;background:#f1f1f1;border:1px solid #ccc;cursor:pointer;"><?php echo esc_html( $qty['title'] ?? '' ); ?></button>
+			<button type="button" class="qty-tab"
+				data-key="<?php echo esc_attr($key); ?>"
+				data-pieces="<?php echo esc_attr($qty['pieces'] ?? ''); ?>"
+				data-price="<?php echo esc_attr($qty['price'] ?? ''); ?>"
+				data-regular="<?php echo esc_attr($qty['regular_price'] ?? ''); ?>"
+				data-weight="<?php echo esc_attr($qty['weight'] ?? ''); ?>"
+				style="margin-right:10px;padding:8px 16px;background:#f1f1f1;border:1px solid #ccc;cursor:pointer;">
+				<?php echo esc_html($qty['title'] ?? ''); ?>
+			</button>
 			<?php endforeach; ?>
+
 		</div>
 
 		<div id="flavor-dropdowns" style="margin-bottom:20px;">
@@ -1146,8 +1195,11 @@ add_action( 'woocommerce_single_product_summary', function() {
 		</div>
 
 		<div id="price-display" style="margin-bottom:20px;">
-			<strong><?php esc_html_e( 'Price:', 'woocommerce' ); ?> <?php echo wp_kses_post( get_woocommerce_currency_symbol() ); ?><span id="price-value">0.00</span></strong>
+		<strong><?php esc_html_e('Price:', 'woocommerce'); ?></strong>
+		<span id="price-regular" style="margin-left:8px;text-decoration:line-through;display:none;"></span>
+		<span id="price-sale" style="margin-left:8px;"></span>
 		</div>
+
 
 		<div class="quantity" style="margin-bottom:20px;">
 			<label for="quantity"><?php esc_html_e( 'Quantity', 'woocommerce' ); ?></label>
@@ -1263,17 +1315,44 @@ add_action( 'woocommerce_single_product_summary', function() {
 			activeTab.addClass('active-tab').css({'background':'#0073aa','color':'#fff'});
 		}
 
+		// $('.qty-tab').on('click', function(e){
+		// 	e.preventDefault();
+		// 	updateActiveTab($(this));
+		// 	const key = $(this).data('key');
+		// 	const pieces = parseInt($(this).data('pieces'));
+		// 	const price = parseFloat($(this).data('price'));
+		// 	selectedQuantityKey = key;
+		// 	populateFlavors(pieces);
+		// 	$('#price-value').text(price.toFixed(2));
+		// 	$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
+		// });
+		const currency = '<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>';
+
+		function showPrice(price, regular){
+		const $reg = $('#price-regular');
+		const $sale = $('#price-sale');
+		if (regular && regular > price) {
+			$reg.text(currency + Number(regular).toFixed(2)).show();
+			$sale.text(currency + Number(price).toFixed(2));
+		} else {
+			$reg.hide().text('');
+			$sale.text(currency + Number(price).toFixed(2));
+		}
+		}
+
 		$('.qty-tab').on('click', function(e){
-			e.preventDefault();
-			updateActiveTab($(this));
-			const key = $(this).data('key');
-			const pieces = parseInt($(this).data('pieces'));
-			const price = parseFloat($(this).data('price'));
-			selectedQuantityKey = key;
-			populateFlavors(pieces);
-			$('#price-value').text(price.toFixed(2));
-			$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
+		e.preventDefault();
+		updateActiveTab($(this));
+		const key     = $(this).data('key');
+		const pieces  = parseInt($(this).data('pieces'));
+		const price   = parseFloat($(this).data('price'));
+		const regular = parseFloat($(this).data('regular')) || 0;
+		selectedQuantityKey = key;
+		populateFlavors(pieces);
+		showPrice(price, regular);
+		$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
 		});
+
 
 		$(document).on('change', '[id^="flavor-select-"]', function() {
 			if (selectedQuantityKey === null) return;
@@ -1607,23 +1686,49 @@ add_action( 'woocommerce_checkout_process', function() {
 /**
  * Price from selected quantity tier
  */
+// add_action('woocommerce_before_calculate_totals', function($cart){
+//     if (is_admin() && !defined('DOING_AJAX')) return;
+//     foreach ($cart->get_cart() as $ci_key => $ci) {
+//         if (!isset($ci['data']) || $ci['data']->get_type() !== 'multiple_selection') continue;
+//         $key = $ci['custom_selection_data']['key'] ?? null;
+//         if ($key === null) continue;
+//         $qs = get_post_meta($ci['product_id'], '_custom_quantity_data', true);
+//         $qs = is_array($qs) ? $qs : [];
+//         $row_price = isset($qs[$key]['price']) ? (float) $qs[$key]['price'] : null;
+//         if ($row_price === null || $row_price <= 0) {
+//             wc_add_notice(__('One selected option is not priced. Please update your cart.', 'woocommerce'), 'error');
+//             // You can choose to set a fallback or leave current price (safer to block at validation).
+//             // $ci['data']->set_price( max(0.01, (float)$ci['data']->get_regular_price() ) );
+//         } else {
+//             $ci['data']->set_price($row_price);
+//         }
+//     }
+// }, 20);
+
 add_action('woocommerce_before_calculate_totals', function($cart){
-    if (is_admin() && !defined('DOING_AJAX')) return;
-    foreach ($cart->get_cart() as $ci_key => $ci) {
-        if (!isset($ci['data']) || $ci['data']->get_type() !== 'multiple_selection') continue;
-        $key = $ci['custom_selection_data']['key'] ?? null;
-        if ($key === null) continue;
-        $qs = get_post_meta($ci['product_id'], '_custom_quantity_data', true);
-        $qs = is_array($qs) ? $qs : [];
-        $row_price = isset($qs[$key]['price']) ? (float) $qs[$key]['price'] : null;
-        if ($row_price === null || $row_price <= 0) {
-            wc_add_notice(__('One selected option is not priced. Please update your cart.', 'woocommerce'), 'error');
-            // You can choose to set a fallback or leave current price (safer to block at validation).
-            // $ci['data']->set_price( max(0.01, (float)$ci['data']->get_regular_price() ) );
-        } else {
-            $ci['data']->set_price($row_price);
-        }
+  if (is_admin() && !defined('DOING_AJAX')) return;
+  foreach ($cart->get_cart() as $ci) {
+    if (!isset($ci['data']) || $ci['data']->get_type() !== 'multiple_selection') continue;
+
+    $pid = (int) ($ci['product_id'] ?? 0);
+    $key = $ci['custom_selection_data']['key'] ?? null;
+
+    $qs = get_post_meta($pid, '_custom_quantity_data', true);
+    $qs = is_array($qs) ? $qs : [];
+    $row = $qs[$key] ?? null;
+
+    $row_price = isset($row['price']) ? (float) $row['price'] : null;
+    if ($row_price === null || $row_price <= 0) {
+      wc_add_notice(__('One selected option is not priced. Please update your cart.', 'woocommerce'), 'error');
+    } else {
+      $ci['data']->set_price($row_price);        // keep using main Price for math
     }
+
+    // New: set per-line weight if provided (shipping calc)
+    if (isset($row['weight']) && $row['weight'] !== '') {
+      $ci['data']->set_weight( (float) $row['weight'] );    // unit = store setting
+    }
+  }
 }, 20);
 
 
@@ -1723,6 +1828,13 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
         $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
     }
+
+	// Add Weight (display only)
+	if ( isset($quantities[$custom['key']]['weight']) && $quantities[$custom['key']]['weight'] !== '' ) {
+	$w = (float) $quantities[$custom['key']]['weight'];
+	$item->add_meta_data('Weight', wc_format_weight($w), true);
+	}
+
 
     if ( ! empty($custom['flavors'][0]) ) {
         $first = ms_split_flavor_name($product_id, $custom['flavors'][0]);
@@ -1888,29 +2000,29 @@ add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_i
 /**
  * Price HTML on loops/single (min price display kept)
  */
-add_filter( 'woocommerce_get_price_html', function( $price, $product ) {
-	if ( 'multiple_selection' === $product->get_type() ) {
-		$quantities = get_post_meta( $product->get_id(), '_custom_quantity_data', true );
-		if ( is_array( $quantities ) && ! empty( $quantities ) ) {
-			$prices = array_map(
-				function( $q ) {
-					return isset( $q['price'] ) ? floatval( $q['price'] ) : 0;
-				},
-				$quantities
-			);
-			$min = min( $prices );
-			$max = max( $prices );
-			if ( $min !== $max ) {
-				$price = sprintf( __( '%s', 'woocommerce' ), wc_price( $min ) );
-			} else {
-				$price = wc_price( $min );
-			}
-		} else {
-			$price = wc_price( $product->get_regular_price() );
-		}
-	}
-	return $price;
-}, 10, 2 );
+add_filter('woocommerce_get_price_html', function($price, $product){
+  if ($product->get_type() !== 'multiple_selection') return $price;
+
+  $qs = get_post_meta($product->get_id(), '_custom_quantity_data', true);
+  if (!is_array($qs) || empty($qs)) return $price;
+
+  // pick the row with the lowest effective price
+  $min_row = null;
+  foreach ($qs as $row) {
+    $p = isset($row['price']) ? (float)$row['price'] : INF;
+    if (!isset($min_row) || $p < (float)$min_row['price']) $min_row = $row;
+  }
+  if (!$min_row || !isset($min_row['price'])) return $price;
+
+  $p = (float) $min_row['price'];
+  $r = ($min_row['regular_price'] !== '' ? (float)$min_row['regular_price'] : 0);
+
+  if ($r > $p) {
+    // sale style: regular crossed, then sale
+    return wc_format_sale_price( wc_price($r), wc_price($p) );
+  }
+  return wc_price($p);
+}, 10, 2);
 
 /**
  * Change loop button text & behavior
