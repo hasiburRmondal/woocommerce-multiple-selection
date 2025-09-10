@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.8.10
+ * Version: 2.9.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.8.10' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1522,6 +1522,76 @@ if ( defined( 'MS_ENABLE_LEGACY_VALIDATION' ) && MS_ENABLE_LEGACY_VALIDATION ) {
 		return true;
 	}, 10, 5 );
 }
+
+/**
+ * Block checkout if any Multiple Selection product is missing custom selection data
+ * or has an unpriced quantity row. Runs on both Cart and Checkout pages.
+ */
+add_action('woocommerce_check_cart_items', function () {
+    if (is_admin() && !defined('DOING_AJAX')) return;
+    if (!WC()->cart) return;
+
+    $has_error = false;
+
+    foreach (WC()->cart->get_cart() as $ci) {
+        $product = isset($ci['data']) ? $ci['data'] : null;
+        if (!$product || $product->get_type() !== 'multiple_selection') continue;
+
+        $pid = (int) ($ci['product_id'] ?? 0);
+        $qty = (int) ($ci['quantity'] ?? 1);
+        $sel = $ci['custom_selection_data'] ?? null;
+
+        // 1) Must have custom_selection_data with key + flavors
+        if (!is_array($sel) || !isset($sel['key']) || !isset($sel['flavors']) || !is_array($sel['flavors']) || count($sel['flavors']) === 0) {
+            wc_add_notice(
+                sprintf(
+                    __('Please configure flavors for "%s" before checkout.', 'woocommerce'),
+                    $product->get_name()
+                ),
+                'error'
+            );
+            $has_error = true;
+            continue;
+        }
+
+        // 2) Pieces & price must be valid for the selected quantity row
+        $qs = get_post_meta($pid, '_custom_quantity_data', true);
+        $qs = is_array($qs) ? $qs : [];
+        $row = $qs[$sel['key']] ?? null;
+
+        $pieces = isset($row['pieces']) ? (int) $row['pieces'] : 0;
+        $price  = isset($row['price'])  ? (float) $row['price']  : 0.0;
+
+        if ($pieces <= 0 || count($sel['flavors']) !== $pieces) {
+            wc_add_notice(
+                sprintf(
+                    __('Please select exactly %1$d flavors for "%2$s".', 'woocommerce'),
+                    max(1, $pieces),
+                    $product->get_name()
+                ),
+                'error'
+            );
+            $has_error = true;
+        }
+
+        if ($price <= 0) {
+            wc_add_notice(
+                sprintf(
+                    __('Selected option for "%s" has no price. Please update your selection.', 'woocommerce'),
+                    $product->get_name()
+                ),
+                'error'
+            );
+            $has_error = true;
+        }
+    }
+
+    // If any errors added, force WooCommerce to treat the cart as invalid
+    if ($has_error) {
+        add_filter('woocommerce_cart_has_errors', '__return_true', 99);
+    }
+});
+
 
 /**
  * Ensure global stock checks happen on cart updates & checkout
