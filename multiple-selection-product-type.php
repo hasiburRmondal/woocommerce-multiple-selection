@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.9.1
+ * Version: 2.9.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.1' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.2' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1326,7 +1326,7 @@ add_action( 'woocommerce_single_product_summary', function() {
 		// 	$('#price-value').text(price.toFixed(2));
 		// 	$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
 		// });
-		const currency = '<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>';
+		const currency = "<?php echo esc_js( wp_kses_post( get_woocommerce_currency_symbol() ) ); ?>";
 
 		function showPrice(price, regular){
 		const $reg = $('#price-regular');
@@ -1413,6 +1413,13 @@ add_action( 'woocommerce_single_product_summary', function() {
 	<style>
 	.qty-tab.active-tab { background:#f50133 !important; color:#fff !important; }
 	.qty-tab:hover { background:#f50133 !important; color:#fff !important; }
+	#quantity-repeater input[type=email], 
+	#quantity-repeater input[type=number], 
+	#quantity-repeater input[type=password], 
+	#quantity-repeater input[type=text] {
+		width: 100% !important;
+	}
+	
 	</style>
 	<?php
 }, 25 );
