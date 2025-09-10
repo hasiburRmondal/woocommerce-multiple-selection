@@ -1326,7 +1326,8 @@ add_action( 'woocommerce_single_product_summary', function() {
 		// 	$('#price-value').text(price.toFixed(2));
 		// 	$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
 		// });
-		const currency = "<?php echo esc_js( wp_kses_post( get_woocommerce_currency_symbol() ) ); ?>";
+		// const currency = "<?php //echo esc_js( wp_kses_post( get_woocommerce_currency_symbol() ) ); ?>";
+		const currency = "<?php echo get_woocommerce_currency_symbol(); ?>";
 
 		function showPrice(price, regular){
 		const $reg = $('#price-regular');
