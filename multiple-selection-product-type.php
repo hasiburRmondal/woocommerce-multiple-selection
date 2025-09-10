@@ -816,6 +816,12 @@ add_action('woocommerce_product_data_panels', function () {
       .ms-row-handle:hover{ opacity:1; }
       #flavor-repeater tbody tr.ui-sortable-helper,
       #quantity-repeater tbody tr.ui-sortable-helper{ background:#fffbe6; }
+		#quantity-repeater input[type=email], 
+		#quantity-repeater input[type=number], 
+		#quantity-repeater input[type=password], 
+		#quantity-repeater input[type=text] {
+			width: 100% !important;
+		}
     </style>
 
     <?php
@@ -1414,12 +1420,6 @@ add_action( 'woocommerce_single_product_summary', function() {
 	<style>
 	.qty-tab.active-tab { background:#f50133 !important; color:#fff !important; }
 	.qty-tab:hover { background:#f50133 !important; color:#fff !important; }
-	#quantity-repeater input[type=email], 
-	#quantity-repeater input[type=number], 
-	#quantity-repeater input[type=password], 
-	#quantity-repeater input[type=text] {
-		width: 100% !important;
-	}
 	
 	</style>
 	<?php
