@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.9.5
+ * Version: 2.9.6
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.5' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.6' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1326,22 +1326,20 @@ add_action( 'woocommerce_single_product_summary', function() {
 		// 	$('#price-value').text(price.toFixed(2));
 		// 	$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
 		// });
-		// const currency = "<?php //echo esc_js( wp_kses_post( get_woocommerce_currency_symbol() ) ); ?>";
-		// const currency = "<?php //echo get_woocommerce_currency_symbol(); ?>";
 
-		const currency = <?php echo wp_json_encode( html_entity_decode( get_woocommerce_currency_symbol(), ENT_QUOTES, 'UTF-8' ) ); ?>;
 
 		function showPrice(price, regular){
 		const $reg = $('#price-regular');
 		const $sale = $('#price-sale');
 		if (regular && regular > price) {
-			$reg.text(currency + Number(regular).toFixed(2)).show();
-			$sale.text(currency + Number(price).toFixed(2));
+			$reg.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(regular).toFixed(2)).show();
+			$sale.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(price).toFixed(2));
 		} else {
 			$reg.hide().text('');
-			$sale.text(currency + Number(price).toFixed(2));
+			$sale.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(price).toFixed(2));
 		}
 		}
+
 
 		$('.qty-tab').on('click', function(e){
 		e.preventDefault();
