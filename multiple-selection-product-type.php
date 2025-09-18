@@ -2009,28 +2009,32 @@ add_filter('woocommerce_rest_prepare_shop_order_object', 'ms_rest_enrich_order_i
  * Price HTML on loops/single (min price display kept)
  */
 add_filter('woocommerce_get_price_html', function($price, $product){
-  if ($product->get_type() !== 'multiple_selection') return $price;
+    if ($product->get_type() !== 'multiple_selection') return $price;
 
-  $qs = get_post_meta($product->get_id(), '_custom_quantity_data', true);
-  if (!is_array($qs) || empty($qs)) return $price;
+    $qs = get_post_meta($product->get_id(), '_custom_quantity_data', true);
+    if (!is_array($qs) || empty($qs)) return $price;
 
-  // pick the row with the lowest effective price
-  $min_row = null;
-  foreach ($qs as $row) {
-    $p = isset($row['price']) ? (float)$row['price'] : INF;
-    if (!isset($min_row) || $p < (float)$min_row['price']) $min_row = $row;
-  }
-  if (!$min_row || !isset($min_row['price'])) return $price;
+    // pick the row with the lowest effective price
+    $min_row = null;
+    foreach ($qs as $row) {
+        // Be defensive about missing keys
+        $p = isset($row['price']) ? (float)$row['price'] : INF;
+        if (!isset($min_row) || $p < (isset($min_row['price']) ? (float)$min_row['price'] : INF)) {
+            $min_row = $row;
+        }
+    }
+    if (!$min_row || !isset($min_row['price'])) return $price;
 
-  $p = (float) $min_row['price'];
-  $r = ($min_row['regular_price'] !== '' ? (float)$min_row['regular_price'] : 0);
+    $p = (float) $min_row['price'];
+    $r = (isset($min_row['regular_price']) && $min_row['regular_price'] !== '' ) ? (float)$min_row['regular_price'] : 0;
 
-  if ($r > $p) {
-    // sale style: regular crossed, then sale
-    return wc_format_sale_price( wc_price($r), wc_price($p) );
-  }
-  return wc_price($p);
+    if ($r > $p) {
+        // sale style: regular crossed, then sale
+        return wc_format_sale_price( wc_price($r), wc_price($p) );
+    }
+    return wc_price($p);
 }, 10, 2);
+
 
 /**
  * Change loop button text & behavior
