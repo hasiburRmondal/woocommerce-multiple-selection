@@ -1219,203 +1219,268 @@ add_action( 'woocommerce_single_product_summary', function() {
 		<button type="submit" name="add-to-cart" value="<?php echo esc_attr( $product->get_id() ); ?>" class="single_add_to_cart_button button alt"><?php echo esc_html( $product->single_add_to_cart_text() ); ?></button>
 	</form>
 
-	<script>
-	jQuery(document).ready(function($) {
-		const quantities = <?php echo wp_json_encode( $quantities ); ?>;
-		const flavors = <?php echo wp_json_encode( $flavor_terms ); ?>;
-		const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
-		let selectedQuantityKey = null;
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+    // The PHP prints these just above
+    const quantities   = <?php echo wp_json_encode($quantities); ?>;
+    const flavorsRaw   = <?php echo wp_json_encode($flavor_terms); ?>;
+    const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
 
-		// === AUTO-SELECT HELPERS (only for single quantity mode) ===
-		const singleQuantityMode = $('.qty-tab').length === 1;
+    // Hard guards to avoid lockups
+    if (!Array.isArray(quantities) || !Array.isArray(flavorsRaw)) return;
 
-		function firstValidSlug(list) {
-		for (const f of list) {
-			const stock = parseInt(f.stock, 10) || 0;
-			const bbo   = String(f.buy_back_order) === 'yes';
-			if (stock > 0 || bbo) return f.flavor;
-		}
-		return list.length ? list[0].flavor : '';
-		}
+    const qtyTabs          = document.querySelectorAll('.qty-tab');
+    const flavorWrap       = document.getElementById('flavor-dropdowns');
+    const priceRegularEl   = document.getElementById('price-regular');
+    const priceSaleEl      = document.getElementById('price-sale');
+    const customSelInput   = document.getElementById('custom_selection_data');
+    const qtyInput         = document.getElementById('quantity');
 
-		function autoSelectFlavor1From(list) {
-		const $sel = $('#flavor-select-0');
-		if (!$sel.length) return;
-		if (!$sel.val()) {
-			const slug = firstValidSlug(list);
-			if (slug) $sel.val(slug).trigger('change');
-		}
-		}
+    let selectedQuantityKey = null;
 
+    const singleQuantityMode = qtyTabs.length === 1;
 
-		function populateFlavors(pieces) {
-			$('#flavor-dropdowns').empty();
-
-			if (splitEnabled) {
-				const suffixes = [...new Set(flavors.map(f => String(f.suffix || '').toLowerCase()))];
-
-				const suffixSelect = $('<select id="suffix-select" style="width:100%;padding:5px;"></select>');
-				suffixSelect.append('<option value=""><?php echo esc_js( 'Select Nic Strength' ); ?></option>');
-				suffixes.forEach(suf => {
-					suffixSelect.append(`<option value="${suf}">${suf}</option>`);
-				});
-
-				$('#flavor-dropdowns').append('<p><strong><?php echo esc_js( 'Select Nic Strength:' ); ?></strong></p>');
-				$('#flavor-dropdowns').append(suffixSelect);
-				$('#flavor-dropdowns').append('<div id="prefix-dropdowns"></div>');
-
-				suffixSelect.on('change', function() {
-					const selectedSuffix = String($(this).val() || '').toLowerCase();
-					$('#prefix-dropdowns').empty();
-					if (!selectedSuffix) return;
-
-					const matchingFlavors = flavors.filter(f => String(f.suffix || '').toLowerCase() === selectedSuffix);
-
-					for (let i = 0; i < pieces; i++) {
-						const selectId = `flavor-select-${i}`;
-						let options = '<option value=""><?php echo esc_js( 'Select Flavor' ); ?></option>';
-						matchingFlavors.forEach(f => {
-							if (parseInt(f.stock,10) <= 0 && String(f.buy_back_order) !== 'yes') {
-								options += `<option value="${f.flavor}" style="color:#6e6e6e;">${f.prefix} (Out of stock)</option>`;
-							} else {
-								options += `<option value="${f.flavor}">${f.prefix}</option>`;
-							}
-						});
-
-						$('#prefix-dropdowns').append(`
-							<div style="margin:10px 0;">
-								<label>Flavor ${i + 1}:</label>
-								<select id="${selectId}" name="flavor-select[]" style="width:100%;padding:5px;" required>${options}</select>
-							</div>
-						`);
-					}
-					// ---- Case B: only one quantity option + split mode → auto-pick Flavor 1 for that strength
-					if (singleQuantityMode) autoSelectFlavor1From(matchingFlavors);   // <-- add
-				});
-			} else {
-				$('#flavor-dropdowns').append('<p><strong><?php echo esc_js( 'Select Flavor:' ); ?></strong></p>');
-				for (let i = 0; i < pieces; i++) {
-					const selectId = `flavor-select-${i}`;
-					let options = '<option value=""><?php echo esc_js( 'Select a flavor' ); ?></option>';
-					flavors.forEach(f => {
-						if (parseInt(f.stock,10) <= 0 && String(f.buy_back_order) !== 'yes') {
-							options += `<option value="${f.flavor}" style="color:#6e6e6e;">${f.name} (Out of stock)</option>`;
-						} else {
-							options += `<option value="${f.flavor}">${f.name}</option>`;
-						}
-					});
-					$('#flavor-dropdowns').append(`
-						<div style="margin-bottom:10px;">
-							<label>Flavor ${i + 1}:</label>
-							<select id="${selectId}" name="flavor-select[]" style="width:100%;padding:5px;" required>${options}</select>
-						</div>
-					`);
-				}
-				  // ---- Case A: only one quantity option → auto-pick Flavor 1
-  				if (singleQuantityMode) autoSelectFlavor1From(flavors);   // <-- add
-			}
-		}
-
-		function updateActiveTab(activeTab) {
-			$('.qty-tab').removeClass('active-tab').css({'background':'#f1f1f1','color':'#333'});
-			activeTab.addClass('active-tab').css({'background':'#0073aa','color':'#fff'});
-		}
-
-		// $('.qty-tab').on('click', function(e){
-		// 	e.preventDefault();
-		// 	updateActiveTab($(this));
-		// 	const key = $(this).data('key');
-		// 	const pieces = parseInt($(this).data('pieces'));
-		// 	const price = parseFloat($(this).data('price'));
-		// 	selectedQuantityKey = key;
-		// 	populateFlavors(pieces);
-		// 	$('#price-value').text(price.toFixed(2));
-		// 	$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
-		// });
+    // Utilities
+    //   function money(v){ return '<?php //echo esc_js(get_woocommerce_currency_symbol()); ?>' + Number(v||0).toFixed(2); }
+    // const currencySymbol = <?php //echo wp_json_encode(get_woocommerce_currency_symbol()); ?>;
+    // function money(v){ return currencySymbol + Number(v||0).toFixed(2); }
+    const currencySymbolRaw = <?php echo wp_json_encode(get_woocommerce_currency_symbol()); ?>;
+    const currencySymbol = (()=>{
+    const ta = document.createElement('textarea');
+    ta.innerHTML = currencySymbolRaw;           // decode any HTML entities
+    return ta.value || currencySymbolRaw;
+    })();
+    function money(v){ return currencySymbol + Number(v || 0).toFixed(2); }
 
 
-		function showPrice(price, regular){
-		const $reg = $('#price-regular');
-		const $sale = $('#price-sale');
-		if (regular && regular > price) {
-			$reg.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(regular).toFixed(2)).show();
-			$sale.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(price).toFixed(2));
-		} else {
-			$reg.hide().text('');
-			$sale.html('<?php echo esc_js( get_woocommerce_currency_symbol() ); ?>' + Number(price).toFixed(2));
-		}
-		}
+    function showPrice(price, regular){
+        if (regular && Number(regular) > Number(price)) {
+        priceRegularEl.textContent = money(regular);
+        priceRegularEl.style.display = '';
+        priceSaleEl.textContent = money(price);
+        } else {
+        priceRegularEl.textContent = '';
+        priceRegularEl.style.display = 'none';
+        priceSaleEl.textContent = money(price);
+        }
+    }
 
+    function firstValidSlug(list) {
+        for (const f of list) {
+        const stock = parseInt(f.stock || 0, 10);
+        const bbo   = String(f.buy_back_order) === 'yes';
+        if (stock > 0 || bbo) return f.flavor;
+        }
+        return list[0] ? list[0].flavor : '';
+    }
 
-		$('.qty-tab').on('click', function(e){
-		e.preventDefault();
-		updateActiveTab($(this));
-		const key     = $(this).data('key');
-		const pieces  = parseInt($(this).data('pieces'));
-		const price   = parseFloat($(this).data('price'));
-		const regular = parseFloat($(this).data('regular')) || 0;
-		selectedQuantityKey = key;
-		populateFlavors(pieces);
-		showPrice(price, regular);
-		$('#custom_selection_data').val(JSON.stringify({ key: key, flavors: [] }));
-		});
+    // Build one <select> via DOM API (faster than big innerHTML)
+    function buildSelect(id, labelText, options, placeholder) {
+        const container = document.createElement('div');
+        container.style.margin = '10px 0';
 
+        const label = document.createElement('label');
+        label.textContent = labelText;
+        label.setAttribute('for', id);
 
-		$(document).on('change', '[id^="flavor-select-"]', function() {
-			if (selectedQuantityKey === null) return;
-			const selected = [];
-			$('[id^="flavor-select-"]').each(function(){
-				const val = $(this).val();
-				if (val) selected.push(val);
-			});
-			$('#custom_selection_data').val(JSON.stringify({ key: selectedQuantityKey, flavors: selected }));
-		});
+        const select = document.createElement('select');
+        select.id = id;
+        select.name = 'flavor-select[]';
+        select.required = true;
+        select.style.width = '100%';
+        select.style.padding = '5px';
 
-		$('form.cart').on('submit', function(event) {
-			if (selectedQuantityKey === null) {
-				alert('<?php echo esc_js( 'Please select a quantity option.' ); ?>');
-				event.preventDefault();
-				return false;
-			}
-			const quantity = parseInt($('#quantity').val());
-			const requiredSelections = parseInt(quantities[selectedQuantityKey].pieces);
-			const holdQty = parseInt(quantities[selectedQuantityKey].hold_qty);
-			const selectedFlavors = [];
-			$('[id^="flavor-select-"]').each(function() {
-				const v = $(this).val();
-				if (v) selectedFlavors.push(v);
-			});
-			if (selectedFlavors.length < requiredSelections) {
-				alert(`<?php echo esc_js( 'Please select a flavor for all' ); ?> ${requiredSelections} <?php echo esc_js( 'pieces.' ); ?>`);
-				event.preventDefault();
-				return false;
-			}
-			// Local line stock validation (respects buy_back_order)
-			const flavorCountMap = {};
-			selectedFlavors.forEach(f => flavorCountMap[f] = (flavorCountMap[f] || 0) + 1);
-			let valid = true;
-			const errors = [];
-			for (const [slug, count] of Object.entries(flavorCountMap)) {
-				const info = flavors.find(f => f.flavor === slug);
-				const required = count * holdQty * quantity;
-				if (!info) continue;
-				if (String(info.buy_back_order) !== 'yes' && parseInt(info.stock,10) < required) {
-					errors.push(`${(info.name || info.prefix || slug)}: Need ${required}, only ${info.stock} available`);
-					valid = false;
-				}
-			}
-			if (!valid) {
-				alert('Stock limit exceeded:\n' + errors.join('\n'));
-				event.preventDefault();
-				return false;
-			}
-			$('#custom_selection_data').val(JSON.stringify({ key: selectedQuantityKey, flavors: selectedFlavors }));
-			return true;
-		});
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = placeholder;
+        select.appendChild(ph);
 
-		$('.qty-tab:first').trigger('click');
-	});
-	</script>
+        const frag = document.createDocumentFragment();
+        for (const f of options) {
+        const opt = document.createElement('option');
+        opt.value = f.flavor;
+        const isOOS = (parseInt(f.stock||0,10) <= 0) && String(f.buy_back_order) !== 'yes';
+        opt.textContent = splitEnabled ? (f.prefix + (isOOS ? ' (Out of stock)' : '')) 
+                                        : ((f.name || f.prefix) + (isOOS ? ' (Out of stock)' : ''));
+        if (isOOS) opt.style.color = '#6e6e6e';
+        frag.appendChild(opt);
+        }
+        select.appendChild(frag);
+
+        container.appendChild(label);
+        container.appendChild(select);
+        return {container, select};
+    }
+
+    function updateCustomSelection() {
+        if (selectedQuantityKey === null) return;
+        const selects = flavorWrap.querySelectorAll('select[id^="flavor-select-"]');
+        const selected = [];
+        selects.forEach(s => { if (s.value) selected.push(s.value); });
+        customSelInput.value = JSON.stringify({ key: selectedQuantityKey, flavors: selected });
+    }
+
+    function populateFlavors(pieces) {
+        // Clear target safely
+        flavorWrap.innerHTML = '';
+
+        // Split-enabled: render a strength select first, then flavor selects
+        if (splitEnabled) {
+        const strengths = Array.from(new Set(flavorsRaw.map(f => String(f.suffix||'').toLowerCase()).filter(Boolean)));
+        const label = document.createElement('p');
+        label.innerHTML = '<strong><?php echo esc_js('Select Nic Strength:'); ?></strong>';
+        flavorWrap.appendChild(label);
+
+        const strengthSelect = document.createElement('select');
+        strengthSelect.id = 'suffix-select';
+        strengthSelect.style.width = '100%';
+        strengthSelect.style.padding = '5px';
+
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = '<?php echo esc_js('Select Nic Strength'); ?>';
+        strengthSelect.appendChild(ph);
+
+        strengths.forEach(suf => {
+            const opt = document.createElement('option');
+            opt.value = suf;
+            opt.textContent = suf;
+            strengthSelect.appendChild(opt);
+        });
+
+        const prefixHolder = document.createElement('div');
+        prefixHolder.id = 'prefix-dropdowns';
+
+        flavorWrap.appendChild(strengthSelect);
+        flavorWrap.appendChild(prefixHolder);
+
+        strengthSelect.addEventListener('change', () => {
+            prefixHolder.innerHTML = '';
+            const selSuffix = String(strengthSelect.value || '').toLowerCase();
+            if (!selSuffix) { updateCustomSelection(); return; }
+
+            const matching = flavorsRaw.filter(f => String(f.suffix||'').toLowerCase() === selSuffix);
+
+            // Build N selects
+            for (let i = 0; i < pieces; i++) {
+            const id = `flavor-select-${i}`;
+            const {container, select} = buildSelect(id, `Flavor ${i+1}:`, matching, '<?php echo esc_js('Select Flavor'); ?>');
+            prefixHolder.appendChild(container);
+            select.addEventListener('change', updateCustomSelection);
+            }
+
+            // Auto-pick Flavor 1 when only one quantity option is present
+            if (singleQuantityMode) {
+            const s0 = document.getElementById('flavor-select-0');
+            const slug = firstValidSlug(matching);
+            if (s0 && slug && !s0.value) { s0.value = slug; }
+            }
+            updateCustomSelection();
+        });
+
+        return;
+        }
+
+        // Not split-enabled → directly render N selects from full list
+        {
+        const title = document.createElement('p');
+        title.innerHTML = '<strong><?php echo esc_js('Select Flavor:'); ?></strong>';
+        flavorWrap.appendChild(title);
+
+        for (let i = 0; i < pieces; i++) {
+            const id = `flavor-select-${i}`;
+            const {container, select} = buildSelect(id, `Flavor ${i+1}:`, flavorsRaw, '<?php echo esc_js('Select a flavor'); ?>');
+            flavorWrap.appendChild(container);
+            select.addEventListener('change', updateCustomSelection);
+        }
+
+        if (singleQuantityMode) {
+            const s0 = document.getElementById('flavor-select-0');
+            const slug = firstValidSlug(flavorsRaw);
+            if (s0 && slug && !s0.value) { s0.value = slug; }
+        }
+        updateCustomSelection();
+        }
+    }
+
+    function activateTab(btn) {
+        // visual
+        document.querySelectorAll('.qty-tab').forEach(b=>{
+        b.classList.remove('active-tab');
+        b.style.background = '#f1f1f1';
+        b.style.color = '#333';
+        });
+        btn.classList.add('active-tab');
+        btn.style.background = '#0073aa';
+        btn.style.color = '#fff';
+    }
+
+    function onQtyTabClick(e) {
+        e.preventDefault();
+        const btn = e.currentTarget;
+        activateTab(btn);
+
+        const key     = parseInt(btn.dataset.key, 10);
+        const pieces  = parseInt(btn.dataset.pieces || 0, 10);
+        const price   = parseFloat(btn.dataset.price || 0);
+        const regular = parseFloat(btn.dataset.regular || 0);
+
+        selectedQuantityKey = key;
+        populateFlavors(pieces);
+        showPrice(price, regular);
+        customSelInput.value = JSON.stringify({ key: key, flavors: [] });
+    }
+
+    // Bind qty tabs
+    qtyTabs.forEach(btn => btn.addEventListener('click', onQtyTabClick));
+
+    // Submit guard (same logic, but fast)
+    const cartForm = document.querySelector('form.cart');
+    if (cartForm) {
+        cartForm.addEventListener('submit', function (ev) {
+        if (selectedQuantityKey === null) {
+            alert('<?php echo esc_js('Please select a quantity option.'); ?>');
+            ev.preventDefault(); return false;
+        }
+        const pieces = parseInt((quantities[selectedQuantityKey]||{}).pieces || 0, 10);
+        const holdQty = parseInt((quantities[selectedQuantityKey]||{}).hold_qty || 0, 10);
+        const q = parseInt(qtyInput ? qtyInput.value : 1, 10) || 1;
+
+        const picks = [];
+        flavorWrap.querySelectorAll('select[id^="flavor-select-"]').forEach(s=>{
+            if (s.value) picks.push(s.value);
+        });
+        if (picks.length < pieces) {
+            alert('<?php echo esc_js('Please select a flavor for all'); ?> ' + pieces + ' <?php echo esc_js('pieces.'); ?>');
+            ev.preventDefault(); return false;
+        }
+
+        // Local stock check
+        const map = {};
+        picks.forEach(slug => map[slug] = (map[slug]||0) + 1);
+
+        for (const slug in map) {
+            const info = flavorsRaw.find(f => f.flavor === slug);
+            if (!info) continue;
+            const required = map[slug] * holdQty * q;
+            const bbo = String(info.buy_back_order) === 'yes';
+            const stock = parseInt(info.stock || 0, 10);
+            if (!bbo && stock < required) {
+            const name = info.name || info.prefix || slug;
+            alert('Stock limit exceeded:\n' + name + ': Need ' + required + ', only ' + stock + ' available');
+            ev.preventDefault(); return false;
+            }
+        }
+
+        customSelInput.value = JSON.stringify({ key: selectedQuantityKey, flavors: picks });
+        return true;
+        });
+    }
+
+    // Auto-select first tab to render UI
+    if (qtyTabs[0]) qtyTabs[0].click();
+    });
+</script>
 
 	<style>
 	.qty-tab.active-tab { background:#f50133 !important; color:#fff !important; }
