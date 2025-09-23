@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.9.7
+ * Version: 2.9.8
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.7' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -29,6 +29,12 @@ define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
 if (!defined('MS_CART_RESTORE_MODE')) {
     define('MS_CART_RESTORE_MODE', 'token'); // default to robust tokenized restore
 }
+// 'show'  → display a non-blocking notice at cart/checkout for backordered flavors
+// 'silent' → do not show any message to the customer
+if (!defined('MS_BBO_NOTICE_MODE')) {
+    define('MS_BBO_NOTICE_MODE', 'silent'); // 'show' or 'silent'
+}
+
 
 function ms_is_ms_product($pid){ $p = wc_get_product($pid); return $p && $p->get_type()==='multiple_selection'; }
 
@@ -1743,6 +1749,113 @@ add_action('woocommerce_check_cart_items', function () {
         add_filter('woocommerce_cart_has_errors', '__return_true', 99);
     }
 });
+
+function ms_cart_backorder_audit() {
+    $results = []; // list of rows with: product_id, product_name, flavor_slug, flavor_name, need, stock, buy_back_order
+    if (!WC()->cart) return $results;
+
+    foreach (WC()->cart->get_cart() as $ci) {
+        if (empty($ci['custom_selection_data'])) continue;
+        $pid = (int)($ci['product_id'] ?? 0);
+        $sel = $ci['custom_selection_data'];
+        $qty = (int)($ci['quantity'] ?? 1);
+        if (!$pid || !isset($sel['key'], $sel['flavors'])) continue;
+
+        $qs = get_post_meta($pid, '_custom_quantity_data', true);
+        $qs = is_array($qs) ? $qs : [];
+        $row = $qs[$sel['key']] ?? null;
+        $hold = isset($row['hold_qty']) ? (int)$row['hold_qty'] : 1;
+
+        $flavors = get_post_meta($pid, '_custom_flavor_data', true);
+        $flavors = is_array($flavors) ? $flavors : [];
+        $map = [];
+        foreach ($flavors as $f) {
+            if (!empty($f['flavor'])) {
+                $map[$f['flavor']] = [
+                    'stock' => (int)($f['stock'] ?? 0),
+                    'bbo'   => ($f['buy_back_order'] ?? 'no') === 'yes',
+                ];
+            }
+        }
+
+        $taxonomy = ms_get_flavor_taxonomy($pid);
+        $counts = array_count_values((array)$sel['flavors']);
+
+        foreach ($counts as $slug => $count) {
+            $info = $map[$slug] ?? ['stock'=>0, 'bbo'=>false];
+            $need = $count * $hold * $qty;
+            $stock = (int)$info['stock'];
+
+            if ($need > $stock) {
+                $term = get_term_by('slug', $slug, $taxonomy);
+                $results[] = [
+                    'product_id'   => $pid,
+                    'product_name' => get_the_title($pid),
+                    'flavor_slug'  => $slug,
+                    'flavor_name'  => $term ? $term->name : $slug,
+                    'need'         => $need,
+                    'stock'        => $stock,
+                    'buy_back_order' => $info['bbo'],
+                ];
+            }
+        }
+    }
+    return $results;
+}
+
+add_action('woocommerce_check_cart_items', function () {
+    if (MS_BBO_NOTICE_MODE !== 'show') return;
+    $rows = ms_cart_backorder_audit();
+    if (!$rows) return;
+
+    // Group only BBO cases and show a single compact notice
+    $lines = [];
+    foreach ($rows as $r) {
+        if (!$r['buy_back_order']) continue; // if not BBO, validation already blocked elsewhere
+        $lines[] = sprintf(
+            '%s — %s (%d needed, %d in stock)',
+            esc_html($r['product_name']),
+            esc_html($r['flavor_name']),
+            (int)$r['need'],
+            (int)$r['stock']
+        );
+    }
+    if ($lines) {
+        wc_add_notice(
+            sprintf(
+                /* translators: list of backordered flavor lines */
+                __('Some selections will ship on backorder: %s', 'woocommerce'),
+                implode('; ', $lines)
+            ),
+            'notice' // non-blocking
+        );
+    }
+});
+
+add_action('woocommerce_checkout_create_order', function($order, $data){
+    $rows = ms_cart_backorder_audit();
+    if (!$rows) return;
+
+    // Build a compact summary and tag the order
+    $note_lines = [];
+    foreach ($rows as $r) {
+        $note_lines[] = sprintf(
+            '%s — %s: need %d, stock %d%s',
+            $r['product_name'],
+            $r['flavor_name'],
+            (int)$r['need'],
+            (int)$r['stock'],
+            $r['buy_back_order'] ? ' (BBO enabled)' : ''
+        );
+    }
+
+    if ($note_lines) {
+        $summary = "Multiple Selection stock audit:\n" . implode("\n", $note_lines);
+        $order->add_order_note($summary);
+        $order->update_meta_data('_ms_exceeds_inventory', 'yes');
+        $order->update_meta_data('_ms_exceeds_inventory_details', $note_lines); // array for programmatic use
+    }
+}, 10, 2);
 
 
 /**
