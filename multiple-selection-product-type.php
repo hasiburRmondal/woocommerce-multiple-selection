@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.9.9
+ * Version: 2.10.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.9.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1905,7 +1905,7 @@ add_action('woocommerce_before_order_itemmeta', function($item_id, $item){
 
     if (strtolower($item->get_meta('Buy Back Order', true)) === 'yes') {
         echo '<span class="ms-bbo-badge" style="margin-left:8px;display:inline-block;padding:2px 8px;border-radius:12px;background:#d63638;color:#fff;font-size:11px;font-weight:600;">'
-             . esc_html__('Buy Back Order', 'woocommerce')
+             . esc_html__('Buy Back Item', 'woocommerce')
              . '</span>';
     }
 }, 10, 2);
@@ -2095,7 +2095,23 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
             $parts = ms_split_flavor_name($product_id, $slug);
             $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
             if ( ! $item->get_meta($label, true) ) {
-                $item->add_meta_data($label, $parts['prefix'], true);
+                    // Check if this specific flavor row had Buy Back enabled
+                    $is_bbo_flavor = false;
+                    if (isset($index[$slug])) {
+                        $row = $flavors_table[$index[$slug]] ?? null;
+                        if ($row && ($row['buy_back_order'] ?? 'no') === 'yes') {
+                            $is_bbo_flavor = true;
+                        }
+                    }
+
+                    $flavor_name = $parts['prefix'];
+                    if ($is_bbo_flavor) {
+                        $flavor_name .= ' ' . '<span style="color:#fff;background:#d63638;padding:1px 6px;border-radius:8px;font-size:10px;margin-left:4px;">'
+                                    . esc_html__('Buy Back', 'woocommerce') . '</span>';
+                    }
+
+                    $item->add_meta_data($label, $flavor_name, true);
+
             }
         }
     }
@@ -2145,6 +2161,13 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     }
 }
 
+add_filter('woocommerce_admin_order_number', function($order_number, $order){
+    if ($order->get_meta('_ms_has_buy_back') === 'yes') {
+        $order_number .= ' <span style="display:inline-block;padding:2px 6px;border-radius:10px;background:#d63638;color:#fff;font-size:11px;line-height:1;">'
+                       . esc_html__('Buy Back', 'woocommerce') . '</span>';
+    }
+    return $order_number;
+}, 10, 2);
 
 
 /**
