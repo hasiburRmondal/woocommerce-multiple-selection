@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.10.1
+ * Version: 2.10.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.1' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2161,77 +2161,15 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     }
 }
 
-/**
- * Mark orders that contain any Buy Back flavor.
- * - sets order meta _ms_has_buy_back = yes
- * - adds "Buy Back Item" pill on the line item
- */
-add_action('woocommerce_checkout_create_order_line_item', function($item, $cart_item_key, $values, $order){
-    if (!isset($values['custom_selection_data'])) return;
 
-    $pid   = (int) ($values['product_id'] ?? 0);
-    $sel   = $values['custom_selection_data'];
-    $rows  = get_post_meta($pid, '_custom_flavor_data', true);
-    if (!is_array($rows)) $rows = [];
 
-    // index for quick lookup
-    $idx = [];
-    foreach ($rows as $k => $r) if (!empty($r['flavor'])) $idx[$r['flavor']] = $k;
-
-    $has_bbo = false;
-    foreach ((array) ($sel['flavors'] ?? []) as $slug) {
-        if (isset($idx[$slug]) && (($rows[$idx[$slug]]['buy_back_order'] ?? 'no') === 'yes')) {
-            $has_bbo = true;
-        }
-    }
-
-    // flag the line item (used to print the red pill right of item name)
-    if ($has_bbo && ! $item->get_meta('Buy Back Order', true)) {
-        $item->add_meta_data('Buy Back Order', 'yes', true);
-    }
-
-    // flag the order, so the Orders list can show a badge
-    if ($has_bbo && $order && $order->get_meta('_ms_has_buy_back') !== 'yes') {
-        $order->update_meta_data('_ms_has_buy_back', 'yes');
-    }
-}, 8, 4);
-
-/**
- * Inline badge next to the order number in the Orders list.
- */
 add_filter('woocommerce_admin_order_number', function($order_number, $order){
     if ($order->get_meta('_ms_has_buy_back') === 'yes') {
-        $order_number .= ' <span class="ms-bbo-badge" style="display:inline-block;padding:2px 6px;border-radius:10px;background:#d63638;color:#fff;font-size:11px;line-height:1;">'
+        $order_number .= ' <span style="display:inline-block;padding:2px 6px;border-radius:10px;background:#d63638;color:#fff;font-size:11px;line-height:1;">'
                        . esc_html__('Buy Back', 'woocommerce') . '</span>';
     }
     return $order_number;
 }, 10, 2);
-
-add_action('admin_init', function(){
-    if (!current_user_can('manage_woocommerce')) return;
-    if (!isset($_GET['ms_backfill_bbo'])) return;
-
-    $q = new WP_Query([
-        'post_type'      => 'shop_order',
-        'post_status'    => wc_get_is_paid_statuses(), // or any you want
-        'posts_per_page' => 200,
-        'fields'         => 'ids',
-    ]);
-
-    foreach ($q->posts as $oid) {
-        $order = wc_get_order($oid);
-        if (!$order) continue;
-        $has = false;
-        foreach ($order->get_items('line_item') as $it) {
-            if (strtolower($it->get_meta('Buy Back Order', true)) === 'yes') { $has = true; break; }
-        }
-        if ($has) {
-            $order->update_meta_data('_ms_has_buy_back', 'yes');
-            $order->save();
-        }
-    }
-    wp_die('Backfill complete.');
-});
 
 
 /**
