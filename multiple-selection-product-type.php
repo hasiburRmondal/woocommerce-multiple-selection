@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.10.5
+ * Version: 2.10.6
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.5' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.6' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2017,37 +2017,28 @@ add_filter('woocommerce_hidden_order_itemmeta', function($hidden) {
  * ----------------------------------------------------------------*/
 if (is_admin()) {
 
-    // Helper: does this order contain any Buy Back items?
-    function ms_order_has_buy_back_items($order) {
-        if (!$order) return false;
-
-        foreach ($order->get_items('line_item') as $item) {
-            // 1) Fast path: line meta set when order was created
-            $flag = $item->get_meta('_ms_buy_back_item', true);
-            if ($flag === 'yes') return true;
-
-            // 2) Derive from product flavor config (in case old orders lack meta)
-            $custom = $item->get_meta('_custom_selection_data', true);
-            if (is_array($custom) && !empty($custom['flavors'])) {
-                $pid     = $item->get_product_id();
-                $fl_rows = get_post_meta($pid, '_custom_flavor_data', true);
-                if (is_array($fl_rows)) {
-                    $map = [];
-                    foreach ($fl_rows as $r) {
-                        if (!empty($r['flavor'])) {
-                            $map[$r['flavor']] = ($r['buy_back_order'] ?? 'no');
-                        }
-                    }
-                    foreach ((array)$custom['flavors'] as $slug) {
-                        if (isset($map[$slug]) && $map[$slug] === 'yes') {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
+// STRICT helper: show badge only if the order ALREADY has buy-back meta.
+// No derivation from current product settings (prevents old orders from being marked).
+function ms_order_has_buy_back_items( $order ) {
+    if ( ! $order instanceof WC_Order ) {
         return false;
     }
+
+    foreach ( $order->get_items( 'line_item' ) as $item ) {
+        // Set during checkout by your order-item creation code
+        $flag = $item->get_meta( '_ms_buy_back_item', true );
+        if ( $flag === 'yes' ) {
+            return true;
+        }
+
+        // Optional: per-flavor list saved at checkout
+        $flavors = $item->get_meta( '_ms_buy_back_flavors', true );
+        if ( is_array( $flavors ) && ! empty( $flavors ) ) {
+            return true;
+        }
+    }
+    return false;
+}
 
     // Output badge in the "Order" (order number) column — Classic orders table
     add_action('manage_shop_order_posts_custom_column', function ($column, $post_id) {
