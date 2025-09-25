@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.10.6
+ * Version: 2.10.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1901,179 +1901,131 @@ add_action('woocommerce_check_cart_items', function () {
 /**
  * =============================================================
  * ADMIN — BUY BACK BADGES (full, updated)
- * - Shows "Buy Back Item" beside the line item name (admin order screen)
- * - Shows "Buy Back Flavor" beside each matching flavor meta value
- * - Shows "Buy Back Order" badge on the Orders list for orders that contain
- *   at least one Buy-Back line item
- * - Reads ONLY order-time metas:
- *       _ms_buy_back_item    => 'yes'
- *       _ms_buy_back_flavors => array of flavor slugs saved at checkout
- *   Old orders without these metas remain untouched.
+ * - "Buy Back Item" beside the line item name (single order)
+ * - "Buy Back Flavor" beside each matching flavor meta value
+ * - "Buy Back Order" badge in Orders list (Classic & HPOS)
+ * - Hides internal metas from the meta table
+ * - Uses only order-time metas; never derives from current product settings.
  * =============================================================
  */
 
+/** Helper: does an order contain at least one buy-back line item? */
+if ( ! function_exists('ms_order_has_buy_back_items') ) {
+	function ms_order_has_buy_back_items( $order ) {
+		if ( ! $order instanceof WC_Order ) return false;
 
-/** Helper: does this order contain any Buy-Back line item? */
-function ms_admin_order_has_buy_back_item( $order ) {
-	if ( ! $order instanceof WC_Order ) return false;
-	foreach ( $order->get_items( 'line_item' ) as $it ) {
-		if ( 'yes' === $it->get_meta( '_ms_buy_back_item' ) ) {
-			return true;
+		foreach ( $order->get_items( 'line_item' ) as $item ) {
+			// Set during checkout in your order-item creation code
+			if ( 'yes' === $item->get_meta( '_ms_buy_back_item', true ) ) {
+				return true;
+			}
+			$flavors = $item->get_meta( '_ms_buy_back_flavors', true );
+			if ( is_array( $flavors ) && ! empty( $flavors ) ) {
+				return true;
+			}
 		}
+		return false;
 	}
-	return false;
 }
 
-/** 1) Orders list: append "Buy Back Order" badge next to order number */
-add_filter( 'woocommerce_admin_order_number', function ( $number, $order ) {
-	if ( ! is_admin() || ! $order instanceof WC_Order ) return $number;
-	if ( ms_admin_order_has_buy_back_item( $order ) ) {
-		$number .= ' <span class="ms-badge ms-badge--order">Buy Back Order</span>';
-	}
-	return $number;
-}, 20, 2 );
-
-/** 2) Single order screen: "Buy Back Item" beside the line-item name */
-add_filter( 'woocommerce_order_item_name', function ( $name, $item, $is_visible ) {
+/** 1) Single order: "Buy Back Item" next to the line-item name (run very late). */
+add_filter('woocommerce_order_item_name', function ($name, $item, $is_visible) {
 	if ( ! is_admin() ) return $name;
-	if ( $item instanceof WC_Order_Item_Product && 'yes' === $item->get_meta( '_ms_buy_back_item' ) ) {
+	if ( $item instanceof WC_Order_Item_Product && 'yes' === $item->get_meta('_ms_buy_back_item', true) ) {
 		$name .= ' <span class="ms-badge ms-badge--item">Buy Back Item</span>';
 	}
 	return $name;
-}, 20, 3 );
+}, 999, 3);
 
-/** 3) Single order screen: "Buy Back Flavor" next to matching flavor values */
-add_filter( 'woocommerce_order_item_get_formatted_meta_data', function ( $formatted, $item ) {
-	if ( ! is_admin() ) return $formatted;
-	if ( ! ( $item instanceof WC_Order_Item_Product ) ) return $formatted;
+/** 2) Single order: "Buy Back Flavor" next to matching flavor meta values (run very late). */
+add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
+	if ( ! is_admin() || ! ( $item instanceof WC_Order_Item_Product ) ) return $formatted;
 
-	$buyback_slugs = $item->get_meta( '_ms_buy_back_flavors' );
-	if ( empty( $buyback_slugs ) || ! is_array( $buyback_slugs ) ) return $formatted;
+	$buyback_slugs = $item->get_meta('_ms_buy_back_flavors', true);
+	if ( empty($buyback_slugs) || ! is_array($buyback_slugs) ) return $formatted;
 
-	$product_id   = $item->get_product_id();
-	$bb_names_set = [];
+	$product_id = $item->get_product_id();
 
+	// Build a set of normalized flavor names from stored slugs.
+	$bb_names = [];
 	foreach ( $buyback_slugs as $slug ) {
-		$parts = function_exists( 'ms_split_flavor_name' )
-			? ms_split_flavor_name( $product_id, $slug )
-			: [ 'prefix' => $slug ];
-		$name = isset( $parts['prefix'] ) ? (string) $parts['prefix'] : (string) $slug;
-		if ( $name !== '' ) $bb_names_set[ mb_strtolower( $name ) ] = true;
+		$name = (string) $slug;
+		if ( function_exists('ms_split_flavor_name') ) {
+			$parts = ms_split_flavor_name($product_id, $slug);
+			if ( isset($parts['prefix']) && $parts['prefix'] !== '' ) {
+				$name = (string) $parts['prefix'];
+			}
+		}
+		$name = trim($name);
+		if ( $name !== '' ) $bb_names[ mb_strtolower($name) ] = true;
 	}
 
-	$maybe_flavor_key = static function ( $key ) {
-		$key = mb_strtolower( trim( (string) $key ) );
-		return ( false !== strpos( $key, 'flavor' ) ); // matches "First Flavor", "Second Flavor", ...
-	};
+	// Mutate flavor rows in-place.
+	foreach ( $formatted as $i => $meta ) {
+		if ( empty($meta->display_key) || empty($meta->display_value) ) continue;
 
-	foreach ( $formatted as $fm ) {
-		if ( empty( $fm->display_key ) || empty( $fm->display_value ) ) continue;
-		if ( ! $maybe_flavor_key( $fm->display_key ) ) continue;
+		$key_l = mb_strtolower( trim( wp_strip_all_tags( (string) $meta->display_key ) ) );
+		if ( strpos($key_l, 'flavor') === false ) continue; // First/Second/Third Flavor, etc.
 
-		$val = wp_strip_all_tags( (string) $fm->display_value );
-		if ( $val !== '' && isset( $bb_names_set[ mb_strtolower( $val ) ] ) ) {
-			$fm->display_value = esc_html( $val ) . ' <span class="ms-badge ms-badge--flavor">Buy Back Flavor</span>';
+		$val = trim( wp_strip_all_tags( (string) $meta->display_value ) );
+		if ( $val !== '' && isset($bb_names[ mb_strtolower($val) ]) ) {
+			$formatted[$i]->display_value = esc_html($val) . ' <span class="ms-badge ms-badge--flavor">Buy Back Flavor</span>';
 		}
 	}
 
 	return $formatted;
-}, 20, 2 );
+}, 999, 2);
 
-/** 4) Tiny admin CSS for badges */
-add_action( 'admin_head', function () { ?>
+/** 3) Orders list (Classic & HPOS): show badge next to order number when the order has buy-back items. */
+if ( is_admin() ) {
+	// Classic posts table
+	add_action('manage_shop_order_posts_custom_column', function ($column, $post_id) {
+		if ( $column !== 'order_number' ) return;
+		$order = wc_get_order($post_id);
+		if ( $order && ms_order_has_buy_back_items($order) ) {
+			echo ' <span class="ms-badge ms-badge--order">Buy Back Order</span>';
+		}
+	}, 99, 2);
+
+	// HPOS orders table
+	add_action('manage_woocommerce_page_wc-orders_custom_column', function ($column, $order) {
+		if ( $column !== 'order_number' ) return;
+		if ( $order instanceof WC_Order && ms_order_has_buy_back_items($order) ) {
+			echo ' <span class="ms-badge ms-badge--order">Buy Back Order</span>';
+		}
+	}, 99, 2);
+}
+
+/** 4) Hide internal metas so they don’t appear as rows under the item. */
+add_filter('woocommerce_hidden_order_itemmeta', function($hidden){
+	$hidden[] = '_ms_buy_back_item';
+	$hidden[] = '_ms_buy_back_flavors';
+	$hidden[] = '_ms_buy_back_names'; // if you store names too
+	$hidden[] = 'Buy Back Order';     // legacy visible label; keep hidden
+	return $hidden;
+});
+
+/** 5) Small admin CSS for the badges. */
+add_action('admin_head', function(){ ?>
 	<style>
 		.ms-badge{
 			display:inline-block;
 			margin-left:6px;
 			padding:2px 8px;
-			border-radius:12px;
+			border-radius:999px;
 			font-size:11px;
 			line-height:1.6;
+			font-weight:600;
 			background:#d63638; /* WP danger */
 			color:#fff;
 			vertical-align:middle;
 			white-space:nowrap;
 		}
-		.ms-badge--order  { background:#ca4a1f; } /* orange-ish for list badge */
 		.ms-badge--item   { background:#cc1818; }
 		.ms-badge--flavor { background:#d63638; }
+		.ms-badge--order  { background:#ca4a1f; } /* orange for list badge */
 	</style>
-<?php } );
-
-/**
- * 5) Hide internal Buy Back metas from admin order item meta display
- */
-add_filter('woocommerce_hidden_order_itemmeta', function($hidden) {
-    // These keys should not be shown in the admin UI
-    $hidden[] = 'Buy Back Order';   // old visible label, now hidden
-    $hidden[] = '_ms_buy_back_item';
-    $hidden[] = '_ms_buy_back_flavors';
-    $hidden[] = '_ms_buy_back_names';
-    return $hidden;
-});
-
-/** -----------------------------------------------------------------
- * ADMIN: Badge beside order number in Orders list (Classic & HPOS)
- * ----------------------------------------------------------------*/
-if (is_admin()) {
-
-// STRICT helper: show badge only if the order ALREADY has buy-back meta.
-// No derivation from current product settings (prevents old orders from being marked).
-function ms_order_has_buy_back_items( $order ) {
-    if ( ! $order instanceof WC_Order ) {
-        return false;
-    }
-
-    foreach ( $order->get_items( 'line_item' ) as $item ) {
-        // Set during checkout by your order-item creation code
-        $flag = $item->get_meta( '_ms_buy_back_item', true );
-        if ( $flag === 'yes' ) {
-            return true;
-        }
-
-        // Optional: per-flavor list saved at checkout
-        $flavors = $item->get_meta( '_ms_buy_back_flavors', true );
-        if ( is_array( $flavors ) && ! empty( $flavors ) ) {
-            return true;
-        }
-    }
-    return false;
-}
-
-    // Output badge in the "Order" (order number) column — Classic orders table
-    add_action('manage_shop_order_posts_custom_column', function ($column, $post_id) {
-        if ($column !== 'order_number') return;
-
-        $order = wc_get_order($post_id);
-        if (!$order || !ms_order_has_buy_back_items($order)) return;
-
-        echo ' <span class="ms-badge ms-badge--buyback">Buy Back Order</span>';
-    }, 99, 2);
-
-    // Output badge in HPOS orders table
-    add_action('manage_woocommerce_page_wc-orders_custom_column', function ($column, $order) {
-        if ($column !== 'order_number') return;
-
-        // $order is WC_Order here
-        if (!$order instanceof WC_Order) return;
-        if (!ms_order_has_buy_back_items($order)) return;
-
-        echo ' <span class="ms-badge ms-badge--buyback">Buy Back Order</span>';
-    }, 99, 2);
-
-    // Small pill style matching your other badges
-    add_action('admin_head', function () {
-        ?>
-        <style>
-            .ms-badge.ms-badge--buyback{
-                display:inline-block; margin-left:6px; padding:2px 7px;
-                font-size:11px; line-height:1.6; border-radius:999px;
-                background:#e11; color:#fff; font-weight:600; vertical-align:middle;
-            }
-        </style>
-        <?php
-    });
-}
+<?php });
 
 
 // Badges in WP-Admin - end
