@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.1
+ * Version: 2.11.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.1' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.2' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2322,28 +2322,41 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
  * - PDF Invoices
  * Admin screens still show them.
  */
+// Treat WebToffee/WooCommerce PDF documents as customer-facing even in wp-admin.
+function ms_is_document_rendering() {
+    return did_action('wt_pklist_before_document')            // WebToffee docs (newer)
+        || did_action('wf_pklist_before_document')            // WebToffee docs (older)
+        || did_action('wpo_wcpdf_before_document')            // WP Overnight PDF Invoices
+        || defined('WT_PDF_INVOICE_VERSION')                  // some WebToffee constants
+        || defined('WF_PKLIST_VERSION')                       // older constant
+        || defined('WPO_WCPDF_VERSION');                      // WP Overnight constant
+}
+
+/**
+ * Hide Buy Back meta + badges for all customer-facing renders:
+ * - My Account / Thank You
+ * - Customer emails
+ * - PDF invoices/packing slips (any plugin)
+ */
 add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
-    if ( is_admin() ) {
-        return $formatted; // Keep admin view intact
+    // Show in admin **only** when not rendering a document
+    if ( is_admin() && ! ms_is_document_rendering() ) {
+        return $formatted;
     }
 
     $out = [];
     foreach ($formatted as $m) {
         $key = isset($m->key) ? (string) $m->key : '';
 
-        // Hide "Buy Back Order" completely
+        // Remove the visible "Buy Back Order" line
         if ($key === 'Buy Back Order') {
             continue;
         }
 
-        // Strip Buy Back badge spans from flavor values
+        // For First/Second/... Flavor rows, strip any inline "Buy Back" <span> badge
         if (preg_match('/Flavor$/', $key)) {
-            if (isset($m->display_value)) {
-                $m->display_value = wp_strip_all_tags((string) $m->display_value);
-            }
-            if (isset($m->value)) {
-                $m->value = wp_strip_all_tags((string) $m->value);
-            }
+            if (isset($m->display_value)) $m->display_value = wp_strip_all_tags((string) $m->display_value);
+            if (isset($m->value))         $m->value         = wp_strip_all_tags((string) $m->value);
         }
 
         $out[] = $m;
@@ -2351,10 +2364,7 @@ add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatte
     return $out;
 }, 10, 2);
 
-/**
- * Extra safeguard: also hide "Buy Back" metas from invoice plugins that may not
- * use woocommerce_order_item_get_formatted_meta_data.
- */
+// Keep the internal flags hidden everywhere customer-facing (extra safety)
 add_filter('woocommerce_hidden_order_itemmeta', function ($hidden) {
     $hidden[] = 'Buy Back Order';
     $hidden[] = '_ms_buy_back_item';
