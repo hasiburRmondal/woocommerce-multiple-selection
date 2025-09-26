@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.10.10
+ * Version: 2.11.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.10' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2314,26 +2314,35 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
  * Hide Buy Back labels/fields from customer views (My Account, Thank You, Emails),
  * but keep showing them in WP Admin.
  */
+/**
+ * Hide Buy Back labels/fields from all customer-facing contexts:
+ * - My Account order view
+ * - Thank you page
+ * - Customer emails
+ * - PDF Invoices
+ * Admin screens still show them.
+ */
 add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
-    if ( is_admin() ) return $formatted; // keep admin intact
+    if ( is_admin() ) {
+        return $formatted; // Keep admin view intact
+    }
 
     $out = [];
     foreach ($formatted as $m) {
         $key = isset($m->key) ? (string) $m->key : '';
 
-        // 1) Completely hide the visible "Buy Back Order" line for customers
+        // Hide "Buy Back Order" completely
         if ($key === 'Buy Back Order') {
             continue;
         }
 
-        // 2) For "First/Second/... Flavor" rows, strip the red <span> badge so only the name shows
+        // Strip Buy Back badge spans from flavor values
         if (preg_match('/Flavor$/', $key)) {
-            // Ensure we only show raw text to customers
             if (isset($m->display_value)) {
-                $m->display_value = wp_strip_all_tags( (string) $m->display_value );
+                $m->display_value = wp_strip_all_tags((string) $m->display_value);
             }
             if (isset($m->value)) {
-                $m->value = wp_strip_all_tags( (string) $m->value );
+                $m->value = wp_strip_all_tags((string) $m->value);
             }
         }
 
@@ -2341,6 +2350,18 @@ add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatte
     }
     return $out;
 }, 10, 2);
+
+/**
+ * Extra safeguard: also hide "Buy Back" metas from invoice plugins that may not
+ * use woocommerce_order_item_get_formatted_meta_data.
+ */
+add_filter('woocommerce_hidden_order_itemmeta', function ($hidden) {
+    $hidden[] = 'Buy Back Order';
+    $hidden[] = '_ms_buy_back_item';
+    $hidden[] = '_ms_buy_back_flavors';
+    return $hidden;
+});
+
 
 
 
