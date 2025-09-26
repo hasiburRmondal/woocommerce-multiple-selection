@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.0
+ * Version: 2.11.1
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.0' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.1' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1935,59 +1935,59 @@ add_filter('woocommerce_order_item_name', function ($name, $item) {
 /** ----------------------------------------------------------------------
  *  Single order – mark flavor meta that matches _ms_buy_back_flavors slugs
  * ---------------------------------------------------------------------- */
-add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
-	if ( ! is_admin() || ! ($item instanceof WC_Order_Item_Product) ) return $formatted;
+// add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
+// 	if ( ! is_admin() || ! ($item instanceof WC_Order_Item_Product) ) return $formatted;
 
-	$slugs = $item->get_meta('_ms_buy_back_flavors', true);
-	if ( empty($slugs) || ! is_array($slugs) ) return $formatted;
+// 	$slugs = $item->get_meta('_ms_buy_back_flavors', true);
+// 	if ( empty($slugs) || ! is_array($slugs) ) return $formatted;
 
-	$product_id = $item->get_product_id();
-	$names_set  = [];
+// 	$product_id = $item->get_product_id();
+// 	$names_set  = [];
 
-	// Resolve each slug to the *displayed* name, so comparison works.
-	foreach ($slugs as $slug) {
-		$slug = sanitize_title($slug);
+// 	// Resolve each slug to the *displayed* name, so comparison works.
+// 	foreach ($slugs as $slug) {
+// 		$slug = sanitize_title($slug);
 
-		$name = '';
-		// Use helper if available (handles split mode names)
-		if ( function_exists('ms_split_flavor_name') ) {
-			$parts = ms_split_flavor_name($product_id, $slug);
-			$name  = isset($parts['prefix']) ? (string) $parts['prefix'] : '';
-		}
+// 		$name = '';
+// 		// Use helper if available (handles split mode names)
+// 		if ( function_exists('ms_split_flavor_name') ) {
+// 			$parts = ms_split_flavor_name($product_id, $slug);
+// 			$name  = isset($parts['prefix']) ? (string) $parts['prefix'] : '';
+// 		}
 
-		// Fallback: resolve via taxonomy term name
-		if ($name === '') {
-			if ( function_exists('ms_get_flavor_taxonomy') ) {
-				$tax  = ms_get_flavor_taxonomy($product_id);
-				if ( $tax && taxonomy_exists($tax) ) {
-					$term = get_term_by('slug', $slug, $tax);
-					if ( $term && ! is_wp_error($term) ) {
-						$name = $term->name;
-					}
-				}
-			}
-		}
+// 		// Fallback: resolve via taxonomy term name
+// 		if ($name === '') {
+// 			if ( function_exists('ms_get_flavor_taxonomy') ) {
+// 				$tax  = ms_get_flavor_taxonomy($product_id);
+// 				if ( $tax && taxonomy_exists($tax) ) {
+// 					$term = get_term_by('slug', $slug, $tax);
+// 					if ( $term && ! is_wp_error($term) ) {
+// 						$name = $term->name;
+// 					}
+// 				}
+// 			}
+// 		}
 
-		if ($name === '') $name = $slug; // last resort
-		$names_set[ mb_strtolower( wp_strip_all_tags( $name ) ) ] = true;
-	}
+// 		if ($name === '') $name = $slug; // last resort
+// 		$names_set[ mb_strtolower( wp_strip_all_tags( $name ) ) ] = true;
+// 	}
 
-	// Inject badge next to any meta row whose key contains "flavor"
-	foreach ($formatted as $i => $meta) {
-		if ( empty($meta->display_key) || empty($meta->display_value) ) continue;
+// 	// Inject badge next to any meta row whose key contains "flavor"
+// 	foreach ($formatted as $i => $meta) {
+// 		if ( empty($meta->display_key) || empty($meta->display_value) ) continue;
 
-		$key_l = mb_strtolower( trim( wp_strip_all_tags( (string) $meta->display_key ) ) );
-		if ( strpos($key_l, 'flavor') === false ) continue; // First/Second/Third Flavor
+// 		$key_l = mb_strtolower( trim( wp_strip_all_tags( (string) $meta->display_key ) ) );
+// 		if ( strpos($key_l, 'flavor') === false ) continue; // First/Second/Third Flavor
 
-		$val = trim( wp_strip_all_tags( (string) $meta->display_value ) );
-		if ( $val !== '' && isset($names_set[ mb_strtolower($val) ]) ) {
-			$formatted[$i]->display_value = esc_html($val) .
-				' <span class="ms-badge ms-badge--flavor">Buy Back Flavor</span>';
-		}
-	}
+// 		$val = trim( wp_strip_all_tags( (string) $meta->display_value ) );
+// 		if ( $val !== '' && isset($names_set[ mb_strtolower($val) ]) ) {
+// 			$formatted[$i]->display_value = esc_html($val) .
+// 				' <span class="ms-badge ms-badge--flavor">Buy Back Flavor</span>';
+// 		}
+// 	}
 
-	return $formatted;
-}, 50, 2);
+// 	return $formatted;
+// }, 50, 2);
 
 /** --------------------------------------------------------------
  *  Orders list – show "Buy Back Order" badge by order number
