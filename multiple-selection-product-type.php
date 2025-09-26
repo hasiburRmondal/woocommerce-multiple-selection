@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.10.9
+ * Version: 2.10.10
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.10.10' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2309,6 +2309,38 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
         $order->add_order_note(__('This order contains Buy Back items (will fulfill as stock arrives).', 'woocommerce'));
     }
 }
+
+/**
+ * Hide Buy Back labels/fields from customer views (My Account, Thank You, Emails),
+ * but keep showing them in WP Admin.
+ */
+add_filter('woocommerce_order_item_get_formatted_meta_data', function ($formatted, $item) {
+    if ( is_admin() ) return $formatted; // keep admin intact
+
+    $out = [];
+    foreach ($formatted as $m) {
+        $key = isset($m->key) ? (string) $m->key : '';
+
+        // 1) Completely hide the visible "Buy Back Order" line for customers
+        if ($key === 'Buy Back Order') {
+            continue;
+        }
+
+        // 2) For "First/Second/... Flavor" rows, strip the red <span> badge so only the name shows
+        if (preg_match('/Flavor$/', $key)) {
+            // Ensure we only show raw text to customers
+            if (isset($m->display_value)) {
+                $m->display_value = wp_strip_all_tags( (string) $m->display_value );
+            }
+            if (isset($m->value)) {
+                $m->value = wp_strip_all_tags( (string) $m->value );
+            }
+        }
+
+        $out[] = $m;
+    }
+    return $out;
+}, 10, 2);
 
 
 
