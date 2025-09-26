@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.3
+ * Version: 2.11.4
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.3' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.4' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2373,6 +2373,45 @@ add_filter('woocommerce_admin_order_number', function($order_number, $order){
     }
     return $order_number;
 }, 10, 2);
+
+// Newer WebToffee filter name
+add_filter('wt_pklist_alter_item_meta_list', function($meta_list, $item, $order, $doc_type) {
+    foreach ($meta_list as $i => $row) {
+        $label = isset($row['label']) ? (string)$row['label'] : '';
+        if ($label === 'Buy Back Order') {
+            unset($meta_list[$i]);
+            continue;
+        }
+        if (preg_match('/Flavor$/', $label)) {
+            // ensure plain flavor text only
+            if (isset($row['value'])) {
+                $meta_list[$i]['value'] = wp_strip_all_tags((string)$row['value']);
+            }
+        }
+    }
+    return array_values($meta_list);
+}, 10, 4);
+
+// Older WebToffee filter name (kept for compatibility)
+add_filter('wf_pklist_alter_item_meta_list', function($meta_list, $item, $order, $doc_type) {
+    return apply_filters('wt_pklist_alter_item_meta_list', $meta_list, $item, $order, $doc_type);
+}, 10, 4);
+
+add_filter('wpo_wcpdf_item_meta', function($meta, $item, $order) {
+    foreach ($meta as $i => $row) {
+        $label = isset($row['label']) ? (string)$row['label'] : '';
+        if ($label === 'Buy Back Order') {
+            unset($meta[$i]);
+            continue;
+        }
+        if (preg_match('/Flavor$/', $label)) {
+            if (isset($row['value'])) {
+                $meta[$i]['value'] = wp_strip_all_tags((string)$row['value']);
+            }
+        }
+    }
+    return $meta;
+}, 10, 3);
 
 
 /**
