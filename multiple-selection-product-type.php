@@ -2183,21 +2183,22 @@ add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_it
 // SINGLE callback to: (1) store raw meta, (2) add human-readable meta,
 // and (3) reduce flavor stock. This will be rendered by wc_display_item_meta()
 // in admin, emails, and PDF plugins.
+// SINGLE callback to: (1) store raw meta, (2) add human-readable meta,
+// and (3) reduce flavor stock + PERSIST Buy Back flags to the order item.
 add_action('woocommerce_checkout_create_order_line_item', 'ms_on_create_order_line_item', 10, 4);
 function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) {
 
     // (1) keep raw
-    if ( ! empty( $values['custom_selection_data'] ) && is_array( $values['custom_selection_data'] ) ) {
-        if ( ! $item->get_meta('_custom_selection_data', true) ) {
-            $item->add_meta_data('_custom_selection_data', $values['custom_selection_data'], true);
-        }
-    } else {
+    if ( empty($values['custom_selection_data']) || !is_array($values['custom_selection_data']) ) {
         return;
     }
+    if ( ! $item->get_meta('_custom_selection_data', true) ) {
+        $item->add_meta_data('_custom_selection_data', $values['custom_selection_data'], true);
+    }
 
-    $custom      = $values['custom_selection_data'];
-    $product_id  = (int) ($values['product_id'] ?? $item->get_product_id());
-    $order_qty   = (int) ($values['quantity'] ?? $item->get_quantity());
+    $custom     = $values['custom_selection_data'];
+    $product_id = (int) ($values['product_id'] ?? $item->get_product_id());
+    $order_qty  = (int) ($values['quantity'] ?? $item->get_quantity());
 
     $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
     if ( ! is_array($quantities) ) $quantities = [];
@@ -2205,7 +2206,7 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     $flavors_table = get_post_meta($product_id, '_custom_flavor_data', true);
     if ( ! is_array($flavors_table) ) $flavors_table = [];
 
-    // (2) readable meta (unchanged, shortened for clarity)
+    // (2) readable meta (Quantity / Nic Strength / First..Tenth Flavor)
     if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
         $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
     }
@@ -2218,44 +2219,51 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
             $item->add_meta_data('Nic Strength', $first['suffix'], true);
         }
     }
+
     $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
+
+    // We'll collect which flavor slugs were Buy Back (or insufficient stock) at ORDER TIME.
+    $buy_back_flavor_slugs = array();
+
+    // Build quick index slug -> row
+    $index = [];
+    foreach ($flavors_table as $k => $row) {
+        if (!empty($row['flavor'])) $index[$row['flavor']] = $k;
+    }
+
     if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
         foreach ($custom['flavors'] as $i => $slug) {
             $parts = ms_split_flavor_name($product_id, $slug);
             $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+
             if ( ! $item->get_meta($label, true) ) {
-                    // Check if this specific flavor row had Buy Back enabled
-                    $is_bbo_flavor = false;
-                    if (isset($index[$slug])) {
-                        $row = $flavors_table[$index[$slug]] ?? null;
-                        if ($row && ($row['buy_back_order'] ?? 'no') === 'yes') {
-                            $is_bbo_flavor = true;
-                        }
+                // If the specific row had Buy Back enabled at order time, decorate the flavor name.
+                $is_bbo_flavor = false;
+                if (isset($index[$slug])) {
+                    $row = $flavors_table[$index[$slug]] ?? null;
+                    if ($row && ($row['buy_back_order'] ?? 'no') === 'yes') {
+                        $is_bbo_flavor = true;
+                        $buy_back_flavor_slugs[] = $slug;
                     }
+                }
 
-                    $flavor_name = $parts['prefix'];
-                    if ($is_bbo_flavor) {
-                        $flavor_name .= ' ' . '<span style="color:#fff;background:#d63638;padding:1px 6px;border-radius:8px;font-size:10px;margin-left:4px;">'
-                                    . esc_html__('Buy Back', 'woocommerce') . '</span>';
-                    }
-
-                    $item->add_meta_data($label, $flavor_name, true);
-
+                $flavor_name = $parts['prefix'];
+                if ($is_bbo_flavor) {
+                    $flavor_name .= ' ' . '<span style="color:#fff;background:#d63638;padding:1px 6px;border-radius:8px;font-size:10px;margin-left:4px;">'
+                                  . esc_html__('Buy Back', 'woocommerce') . '</span>';
+                }
+                $item->add_meta_data($label, $flavor_name, true);
             }
         }
     }
 
-    // (3) reduce/mark Buy Back
+    // (3) reduce/mark Buy Back (also mark if stock was insufficient)
     $hold_qty = isset($custom['key'], $quantities[$custom['key']]['hold_qty']) ? (int)$quantities[$custom['key']]['hold_qty'] : 1;
 
     $is_buy_back_line = false;
 
     if ( ! empty($custom['flavors']) ) {
         $counts = array_count_values( (array) $custom['flavors'] );
-
-        // index slug -> idx
-        $index = [];
-        foreach ($flavors_table as $k => $row) if ( ! empty($row['flavor']) ) $index[$row['flavor']] = $k;
 
         foreach ($counts as $slug => $count) {
             if ( ! isset($index[$slug]) ) continue;
@@ -2266,29 +2274,42 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
             $stock  = isset($row['stock']) ? (int) $row['stock'] : 0;
             $bbo    = ($row['buy_back_order'] ?? 'no') === 'yes';
 
-            // Flag this line if any flavor is Buy Back OR order exceeds current stock
+            // Line is Buy Back if any flavor is Buy Back OR need exceeds stock.
             if ($bbo || $need > $stock) {
                 $is_buy_back_line = true;
+                // If not already captured via bbo flag and it’s short on stock, persist it too.
+                if ($need > $stock) {
+                    $buy_back_flavor_slugs[] = $slug;
+                }
             }
 
-            // existing stock math (keep behaviour)
+            // Keep your existing stock math
             $flavors_table[$k]['stock'] = $bbo ? ($stock - $need) : max(0, $stock - $need);
         }
 
         update_post_meta($product_id, '_custom_flavor_data', $flavors_table);
     }
 
+    // === PERSISTENT FLAGS (order-time, never change later) ===
     if ($is_buy_back_line) {
-        // Visible to admin/emails (shows under the item like Weight/Quantity)
+        // (A) Permanent boolean on the item
+        $item->update_meta_data('_ms_buy_back_item', 'yes');
+
+        // (B) Permanent list of the exact flavor slugs that were Buy Back / short at order-time
+        $buy_back_flavor_slugs = array_values(array_unique(array_map('sanitize_title', $buy_back_flavor_slugs)));
+        if (!empty($buy_back_flavor_slugs)) {
+            $item->update_meta_data('_ms_buy_back_flavors', $buy_back_flavor_slugs);
+        }
+
+        // (C) Optional visible label (legacy) + order-level flag/note
         if (!$item->get_meta('Buy Back Order', true)) {
             $item->add_meta_data('Buy Back Order', 'Yes', true);
         }
-
-        // Order-level flag + admin note
         $order->update_meta_data('_ms_has_buy_back', 'yes');
         $order->add_order_note(__('This order contains Buy Back items (will fulfill as stock arrives).', 'woocommerce'));
     }
 }
+
 
 
 
