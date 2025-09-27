@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.4
+ * Version: 2.11.5
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.4' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.5' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -32,7 +32,7 @@ if (!defined('MS_CART_RESTORE_MODE')) {
 
 // 'checkout' = show a notice at Cart/Checkout, 'internal' = no notice (default)
 if (!defined('MS_BUY_BACK_NOTICE_MODE')) {
-    define('MS_BUY_BACK_NOTICE_MODE', 'internal'); // 'checkout' or 'internal'
+    define('MS_BUY_BACK_NOTICE_MODE', 'checkout'); // 'checkout' or 'internal'
 }
 
 function ms_is_ms_product($pid){ $p = wc_get_product($pid); return $p && $p->get_type()==='multiple_selection'; }
@@ -1893,7 +1893,7 @@ add_action('woocommerce_check_cart_items', function () {
     }
 
     if ($should_inform) {
-        wc_add_notice(__('Some items are marked as Buy Back. We will fulfill them as stock becomes available.', 'woocommerce'), 'notice');
+        wc_add_notice(__('One or more items in your order are currently being restocked and will ship shortly. Thank you for your patience!.', 'woocommerce'), 'notice');
     }
 });
 
