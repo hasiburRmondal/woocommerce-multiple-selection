@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.5
+ * Version: 2.11.6
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.5' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.6' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -510,9 +510,14 @@ add_action('woocommerce_product_data_panels', function () {
 
     <p style="margin-top:14px;"><strong><?php esc_html_e('Flavor Options', 'woocommerce'); ?></strong></p>
     <div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
-        <button type="button" class="button" id="bulk-add-btn"><?php esc_html_e('Bulk Add', 'woocommerce'); ?></button>
+        <!-- <button type="button" class="button" id="bulk-add-btn"><?php esc_html_e('Bulk Add', 'woocommerce'); ?></button> -->
         <button type="button" class="button" id="ms-export-attr-terms"><?php esc_html_e('Export', 'woocommerce'); ?></button>
         <button type="button" class="button" id="ms-import-attr-terms"><?php esc_html_e('Import', 'woocommerce'); ?></button>
+
+        <!-- NEW: Bulk stock setter -->
+        <button type="button" class="button" id="ms-bulk-stock-open" style="margin-left:10px;">
+            <?php esc_html_e('Set Bulk Stock', 'woocommerce'); ?>
+        </button>
     </div>
 
     <div id="ms-import-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
@@ -523,6 +528,25 @@ add_action('woocommerce_product_data_panels', function () {
             <textarea id="ms-import-textarea" rows="8" style="width:100%;"></textarea>
             <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
                 <button type="button" class="button button-primary" id="ms-import-submit"><?php esc_html_e('Import Now', 'woocommerce'); ?></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bulk Stock Modal -->
+    <div id="ms-bulk-stock-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
+        <div style="background:#fff; width:480px; max-width:95vw; padding:18px 18px 14px; border-radius:10px; position:relative;">
+            <button type="button" id="ms-bulk-stock-close" class="button" style="position:absolute; right:10px; top:10px;">×</button>
+            <h3 style="margin:0 0 10px;"><?php esc_html_e('Set Bulk Stock for All Flavors', 'woocommerce'); ?></h3>
+            <p style="margin:6px 0 12px;"><?php esc_html_e('Enter a quantity to apply to every "Stock Qty" field in the Flavor table. Negative values are allowed for back order workflows.', 'woocommerce'); ?></p>
+
+            <div style="display:flex; gap:10px; align-items:center; margin-top:6px;">
+                <label for="ms-bulk-stock-input" style="min-width:110px;"><?php esc_html_e('Stock Qty', 'woocommerce'); ?></label>
+                <input type="number" id="ms-bulk-stock-input" step="1" min="-999999" style="width:160px;" placeholder="<?php esc_attr_e('e.g. 25', 'woocommerce'); ?>">
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:16px;">
+                <button type="button" class="button" id="ms-bulk-stock-cancel"><?php esc_html_e('Cancel', 'woocommerce'); ?></button>
+                <button type="button" class="button button-primary" id="ms-bulk-stock-apply"><?php esc_html_e('Apply to All', 'woocommerce'); ?></button>
             </div>
         </div>
     </div>
@@ -793,6 +817,62 @@ add_action('woocommerce_product_data_panels', function () {
               error: function(){ $btn.prop('disabled', false); alert('Import failed (AJAX).'); }
             });
           });
+
+            // ===== Bulk Stock Modal (open/close/apply) =====
+            const $bulkModal = $panel.find('#ms-bulk-stock-modal');
+            const $bulkInput = $panel.find('#ms-bulk-stock-input');
+
+            // Open modal
+            $panel.on('click.ms', '#ms-bulk-stock-open', function(){
+            $bulkInput.val('');
+            $bulkModal.css('display', 'flex');
+            // focus after paint
+            setTimeout(()=> $bulkInput.trigger('focus'), 10);
+            });
+
+            // Close helpers
+            function closeBulkModal(){ $bulkModal.hide(); }
+            $panel.on('click.ms', '#ms-bulk-stock-close, #ms-bulk-stock-cancel', closeBulkModal);
+
+            // Backdrop click to close (only when clicking the backdrop, not the inner box)
+            $bulkModal.on('click.ms', function(e){
+            if (e.target === this) closeBulkModal();
+            });
+
+            // Esc to close
+            $(document).on('keydown.ms', function(e){
+            if (e.key === 'Escape' && $bulkModal.is(':visible')) closeBulkModal();
+            });
+
+            // Apply to all flavor stock inputs
+            $panel.on('click.ms', '#ms-bulk-stock-apply', function(){
+            const $tbody = $panel.find('#flavor-repeater tbody');
+            if (!$tbody.find('tr').length){
+                alert('<?php echo esc_js(__('No flavor rows to update.', 'woocommerce')); ?>');
+                return;
+            }
+            let raw = ($bulkInput.val() || '').trim();
+            if (raw === ''){
+                alert('<?php echo esc_js(__('Please enter a stock quantity.', 'woocommerce')); ?>');
+                $bulkInput.trigger('focus');
+                return;
+            }
+            let val = parseInt(raw, 10);
+            if (Number.isNaN(val)){
+                alert('<?php echo esc_js(__('Please enter a valid integer.', 'woocommerce')); ?>');
+                $bulkInput.trigger('focus');
+                return;
+            }
+
+            // Set every "Stock Qty" input
+            $tbody.find('input.stock').each(function(){ this.value = String(val); });
+
+            // Tiny visual confirmation
+            const btn = this;
+            const prev = btn.textContent;
+            btn.textContent = '<?php echo esc_js(__('Applied!', 'woocommerce')); ?>';
+            setTimeout(()=>{ btn.textContent = prev; closeBulkModal(); }, 700);
+            });
 
         // taxonomy field change inside our panel
         $panel.off('change.ms-tax', '#custom_flavor_taxonomy').on('change.ms-tax', '#custom_flavor_taxonomy', function(){
