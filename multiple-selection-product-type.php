@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.7
+ * Version: 2.11.8
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.7' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -1356,12 +1356,21 @@ add_action( 'woocommerce_single_product_summary', function() {
     const flavorsRaw   = <?php echo wp_json_encode($flavor_terms); ?>;
     const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
 
-    // NEW: dynamic flavor heading (uses meta when enabled, else default)
-    const flavorHeading = <?php
-        $__ms_label_enabled = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
-        $__ms_label_text    = $__ms_label_enabled ? trim((string) get_post_meta($product_id, '_ms_flavor_label_text', true)) : '';
-        echo wp_json_encode($__ms_label_text !== '' ? $__ms_label_text : __('Select Flavor:', 'woocommerce'));
-    ?>;
+    // NEW: dynamic front-end texts (from the admin checkbox + text field)
+    <?php
+        $lbl_enabled  = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
+        $lbl_text_raw = $lbl_enabled ? trim((string) get_post_meta($product_id, '_ms_flavor_label_text', true)) : '';
+        // Base word used for "X 1:", "X 2:"
+        $base         = $lbl_text_raw !== '' ? $lbl_text_raw : __('Flavor', 'woocommerce');
+        $base_clean   = trim(rtrim($base, ':'));
+        // Section heading replaces "Select Flavor:"
+        $heading      = $lbl_text_raw !== '' ? $lbl_text_raw : __('Select Flavor:', 'woocommerce');
+        // Placeholder replaces "Select a flavor"
+        $placeholder  = 'Select a ' . strtolower($base_clean);
+    ?>
+    const flavorHeading     = <?php echo wp_json_encode($heading); ?>;
+    const flavorLabelBase   = <?php echo wp_json_encode($base_clean); ?>;
+    const flavorPlaceholder = <?php echo wp_json_encode($placeholder); ?>;
 
     // Hard guards to avoid lockups
     if (!Array.isArray(quantities) || !Array.isArray(flavorsRaw)) return;
@@ -1501,7 +1510,13 @@ add_action( 'woocommerce_single_product_summary', function() {
             // Build N selects
             for (let i = 0; i < pieces; i++) {
             const id = `flavor-select-${i}`;
-            const {container, select} = buildSelect(id, `Flavor ${i+1}:`, matching, '<?php echo esc_js('Select Flavor'); ?>');
+            // CHANGED: dynamic per-select label & placeholder
+            const {container, select} = buildSelect(
+                id,
+                flavorLabelBase + ' ' + (i+1) + ':',
+                matching,
+                flavorPlaceholder
+            );
             prefixHolder.appendChild(container);
             select.addEventListener('change', updateCustomSelection);
             }
@@ -1527,7 +1542,13 @@ add_action( 'woocommerce_single_product_summary', function() {
 
         for (let i = 0; i < pieces; i++) {
             const id = `flavor-select-${i}`;
-            const {container, select} = buildSelect(id, `Flavor ${i+1}:`, flavorsRaw, '<?php echo esc_js('Select a flavor'); ?>');
+            // CHANGED: dynamic per-select label & placeholder
+            const {container, select} = buildSelect(
+                id,
+                flavorLabelBase + ' ' + (i+1) + ':',
+                flavorsRaw,
+                flavorPlaceholder
+            );
             flavorWrap.appendChild(container);
             select.addEventListener('change', updateCustomSelection);
         }
