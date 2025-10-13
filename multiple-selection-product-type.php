@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.6
+ * Version: 2.11.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -457,6 +457,9 @@ add_action('woocommerce_product_data_panels', function () {
             $flavor_options[] = ['value' => $t->slug, 'name' => $t->name];
         }
     }
+
+    $label_enabled = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
+    $label_text    = get_post_meta($product_id, '_ms_flavor_label_text', true);
     ?>
 
     <p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
@@ -469,6 +472,27 @@ add_action('woocommerce_product_data_panels', function () {
                 </option>
             <?php endforeach; ?>
         </select>
+    </p>
+    <!-- Custom front-end label control -->
+    <p class="form-field show_if_multiple_selection" style="margin-top:10px;">
+    <label for="ms_flavor_label_enable" style="display:inline-flex;align-items:center;gap:6px;">
+        <input type="checkbox"
+            name="ms_flavor_label_enable"
+            id="ms_flavor_label_enable"
+            value="yes" <?php checked($label_enabled, true); ?> />
+        <?php esc_html_e('Use custom front-end label for the flavor section', 'woocommerce'); ?>
+    </label>
+    </p>
+
+    <p class="form-field show_if_multiple_selection" id="ms_flavor_label_wrap" style="<?php echo $label_enabled ? '' : 'display:none;'; ?>">
+    <label for="ms_flavor_label_text" style="min-width:160px;display:inline-block;"><?php esc_html_e('Custom Label', 'woocommerce'); ?></label>
+    <input type="text"
+            name="ms_flavor_label_text"
+            id="ms_flavor_label_text"
+            value="<?php echo esc_attr($label_text ?: ''); ?>"
+            placeholder="<?php esc_attr_e('e.g. Pick Your Flavor:', 'woocommerce'); ?>"
+            style="min-width:320px;" />
+    <span class="description"><?php esc_html_e('This replaces the “Select Flavor:” heading on the product page.', 'woocommerce'); ?></span>
     </p>
 
     <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
@@ -874,6 +898,16 @@ add_action('woocommerce_product_data_panels', function () {
             setTimeout(()=>{ btn.textContent = prev; closeBulkModal(); }, 700);
             });
 
+            // Toggle custom label input visibility
+            $panel.on('change.ms', '#ms_flavor_label_enable', function(){
+            if (this.checked) {
+                $panel.find('#ms_flavor_label_wrap').slideDown(150);
+            } else {
+                $panel.find('#ms_flavor_label_wrap').slideUp(150);
+            }
+            });
+
+
         // taxonomy field change inside our panel
         $panel.off('change.ms-tax', '#custom_flavor_taxonomy').on('change.ms-tax', '#custom_flavor_taxonomy', function(){
           if ($panel.find('#flavor-repeater tbody tr').length){
@@ -1100,6 +1134,17 @@ add_action( 'woocommerce_process_product_meta', function( $post_id ) {
 	// 	update_post_meta( $post_id, '_custom_quantity_data', wc_clean( $data ) );
 	// }
 
+    // Save custom front-end flavor label
+    if (isset($_POST['ms_flavor_label_enable'])) {
+        update_post_meta($post_id, '_ms_flavor_label_enable', 'yes');
+    } else {
+        delete_post_meta($post_id, '_ms_flavor_label_enable');
+    }
+    if (isset($_POST['ms_flavor_label_text'])) {
+        update_post_meta($post_id, '_ms_flavor_label_text', sanitize_text_field($_POST['ms_flavor_label_text']));
+    }
+
+
 	if (isset($_POST['custom_quantity_data'])) {
 		$raw = json_decode(stripslashes($_POST['custom_quantity_data']), true);
 		$raw = is_array($raw) ? $raw : [];
@@ -1311,6 +1356,13 @@ add_action( 'woocommerce_single_product_summary', function() {
     const flavorsRaw   = <?php echo wp_json_encode($flavor_terms); ?>;
     const splitEnabled = <?php echo $split_enabled ? 'true' : 'false'; ?>;
 
+    // NEW: dynamic flavor heading (uses meta when enabled, else default)
+    const flavorHeading = <?php
+        $__ms_label_enabled = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
+        $__ms_label_text    = $__ms_label_enabled ? trim((string) get_post_meta($product_id, '_ms_flavor_label_text', true)) : '';
+        echo wp_json_encode($__ms_label_text !== '' ? $__ms_label_text : __('Select Flavor:', 'woocommerce'));
+    ?>;
+
     // Hard guards to avoid lockups
     if (!Array.isArray(quantities) || !Array.isArray(flavorsRaw)) return;
 
@@ -1469,7 +1521,8 @@ add_action( 'woocommerce_single_product_summary', function() {
         // Not split-enabled → directly render N selects from full list
         {
         const title = document.createElement('p');
-        title.innerHTML = '<strong><?php echo esc_js('Select Flavor:'); ?></strong>';
+        // CHANGED: use dynamic heading
+        title.innerHTML = '<strong>' + flavorHeading + '</strong>';
         flavorWrap.appendChild(title);
 
         for (let i = 0; i < pieces; i++) {
@@ -1566,6 +1619,7 @@ add_action( 'woocommerce_single_product_summary', function() {
     if (qtyTabs[0]) qtyTabs[0].click();
     });
 </script>
+
 
 	<style>
 	.qty-tab.active-tab { background:#f50133 !important; color:#fff !important; }
