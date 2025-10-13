@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.10
+ * Version: 2.12.0
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.10' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.12.0' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -321,12 +321,13 @@ function ms_get_cart_flavor_requirements() {
 }
 
 // ===== Helper: get custom base label ("Flavor" / "Variant" / etc.) =====
+// Base label for flavor UI ("Flavor" by default; becomes custom if enabled)
 if ( ! function_exists('ms_get_flavor_label_base') ) {
     function ms_get_flavor_label_base( $product_id ) {
         $enabled = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
         $text    = $enabled ? trim((string) get_post_meta($product_id, '_ms_flavor_label_text', true)) : '';
-        $base    = $text !== '' ? $text : __('Flavor', 'woocommerce');
-        return rtrim($base, ':'); // ensure no trailing colon
+        $base    = $text !== '' ? $text : __('Flavor','woocommerce');
+        return rtrim($base, ':'); // keep it clean, no trailing colon
     }
 }
 
@@ -486,27 +487,24 @@ add_action('woocommerce_product_data_panels', function () {
         </select>
     </p>
     <!-- Custom front-end label control -->
-    <p class="form-field show_if_multiple_selection" style="margin-top:10px;">
-    <label for="ms_flavor_label_enable" style="display:inline-flex;align-items:center;gap:6px;">
-        <input type="checkbox"
-            name="ms_flavor_label_enable"
-            id="ms_flavor_label_enable"
-            value="yes" <?php checked($label_enabled, true); ?> />
-        <?php esc_html_e('Use custom front-end label for the flavor section', 'woocommerce'); ?>
+<p class="form-field show_if_multiple_selection">
+    <label for="ms_flavor_label_enable">
+        <input type="checkbox" id="ms_flavor_label_enable" name="ms_flavor_label_enable" value="yes" <?php checked( $label_enabled, true ); ?> />
+        <?php esc_html_e('Use custom label for flavor fields', 'woocommerce'); ?>
     </label>
-    </p>
+</p>
+<p class="form-field show_if_multiple_selection" id="ms_flavor_label_text_wrap" style="<?php echo $label_enabled ? '' : 'display:none;'; ?>">
+    <label for="ms_flavor_label_text"><?php esc_html_e('Custom label text', 'woocommerce'); ?></label>
+    <input type="text" id="ms_flavor_label_text" name="ms_flavor_label_text" value="<?php echo esc_attr($label_text); ?>" placeholder="<?php esc_attr_e('e.g. Variant', 'woocommerce'); ?>" style="min-width:260px;" />
+</p>
 
-    <p class="form-field show_if_multiple_selection" id="ms_flavor_label_wrap" style="<?php echo $label_enabled ? '' : 'display:none;'; ?>">
-    <label for="ms_flavor_label_text" style="min-width:160px;display:inline-block;"><?php esc_html_e('Custom Label', 'woocommerce'); ?></label>
-    <input type="text"
-            name="ms_flavor_label_text"
-            id="ms_flavor_label_text"
-            value="<?php echo esc_attr($label_text ?: ''); ?>"
-            placeholder="<?php esc_attr_e('e.g. Pick Your Flavor:', 'woocommerce'); ?>"
-            style="min-width:320px;" />
-    <span class="description"><?php esc_html_e('This replaces the “Select Flavor:” heading on the product page.', 'woocommerce'); ?></span>
-    </p>
-
+<script>
+jQuery(function($){
+    const $cb = $('#ms_flavor_label_enable');
+    const $wrap = $('#ms_flavor_label_text_wrap');
+    $cb.on('change', function(){ $wrap.toggle( this.checked ); });
+});
+</script>
     <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
     <table id="quantity-repeater" class="widefat">
         <thead>
@@ -1147,14 +1145,16 @@ add_action( 'woocommerce_process_product_meta', function( $post_id ) {
 	// }
 
     // Save custom front-end flavor label
-    if (isset($_POST['ms_flavor_label_enable'])) {
+    // Custom flavor label (checkbox + text)
+    if ( isset($_POST['ms_flavor_label_enable']) ) {
         update_post_meta($post_id, '_ms_flavor_label_enable', 'yes');
     } else {
         delete_post_meta($post_id, '_ms_flavor_label_enable');
     }
-    if (isset($_POST['ms_flavor_label_text'])) {
+    if ( isset($_POST['ms_flavor_label_text']) ) {
         update_post_meta($post_id, '_ms_flavor_label_text', sanitize_text_field($_POST['ms_flavor_label_text']));
     }
+
 
 
 	if (isset($_POST['custom_quantity_data'])) {
@@ -1394,6 +1394,11 @@ add_action( 'woocommerce_single_product_summary', function() {
     const customSelInput   = document.getElementById('custom_selection_data');
     const qtyInput         = document.getElementById('quantity');
 
+    // --- dynamic base label ("Flavor" by default; "Variant" etc. when enabled) ---
+    const baseLabelRaw = <?php echo wp_json_encode( ms_get_flavor_label_base( $product_id ) ); ?>;
+    const baseLabel    = (baseLabelRaw || 'Flavor').replace(/:\s*$/, '');
+
+
     let selectedQuantityKey = null;
 
     const singleQuantityMode = qtyTabs.length === 1;
@@ -1622,7 +1627,8 @@ add_action( 'woocommerce_single_product_summary', function() {
             if (s.value) picks.push(s.value);
         });
         if (picks.length < pieces) {
-            alert('<?php echo esc_js('Please select a flavor for all'); ?> ' + pieces + ' <?php echo esc_js('pieces.'); ?>');
+            // CHANGED: dynamic label in validation message
+            alert('Please select a ' + flavorLabelBase.toLowerCase() + ' for all ' + pieces + ' pieces.');
             ev.preventDefault(); return false;
         }
 
@@ -1652,6 +1658,7 @@ add_action( 'woocommerce_single_product_summary', function() {
     if (qtyTabs[0]) qtyTabs[0].click();
     });
 </script>
+
 
 
 	<style>
@@ -2313,7 +2320,7 @@ function ms_split_flavor_name( $product_id, $slug ) {
  * Cart line item name decorations (quantity, nic strength, flavors)
  */
 add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_item_key ) {
-	if ( ! isset( $cart_item['custom_selection_data'] ) ) {
+	if ( empty( $cart_item['custom_selection_data'] ) || ! is_array( $cart_item['custom_selection_data'] ) ) {
 		return $name;
 	}
 
@@ -2321,11 +2328,12 @@ add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_it
 
 	// Quantity title
 	$quantities = get_post_meta( $cart_item['product_id'], '_custom_quantity_data', true );
+	$quantities = is_array( $quantities ) ? $quantities : [];
 	$quantity_title = ( isset( $custom_data['key'], $quantities[ $custom_data['key'] ]['title'] ) )
 		? esc_html( $quantities[ $custom_data['key'] ]['title'] )
 		: '';
 
-	// Nic strength (from first flavor if split mode naming is used)
+	// Nic strength (from first flavor if split-mode naming is used)
 	$strength = '';
 	if ( ! empty( $custom_data['flavors'][0] ) ) {
 		$first_flavor_parts = ms_split_flavor_name( $cart_item['product_id'], $custom_data['flavors'][0] );
@@ -2336,18 +2344,18 @@ add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_it
 	if ( function_exists( 'ms_get_flavor_label_base' ) ) {
 		$base_label = ms_get_flavor_label_base( $cart_item['product_id'] );
 	} else {
-		$enabled = get_post_meta( $cart_item['product_id'], '_ms_flavor_label_enable', true ) === 'yes';
-		$text    = $enabled ? trim( (string) get_post_meta( $cart_item['product_id'], '_ms_flavor_label_text', true ) ) : '';
+		$enabled    = get_post_meta( $cart_item['product_id'], '_ms_flavor_label_enable', true ) === 'yes';
+		$text       = $enabled ? trim( (string) get_post_meta( $cart_item['product_id'], '_ms_flavor_label_text', true ) ) : '';
 		$base_label = rtrim( $text !== '' ? $text : __( 'Flavor', 'woocommerce' ), ':' );
 	}
 
 	// Flavor rows
-	$labels = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
+	$labels       = array( 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth' );
 	$flavors_html = '';
 	if ( ! empty( $custom_data['flavors'] ) && is_array( $custom_data['flavors'] ) ) {
 		foreach ( $custom_data['flavors'] as $i => $slug ) {
-			$parts = ms_split_flavor_name( $cart_item['product_id'], $slug );
-			$ordinal = $labels[ $i ] ?? ( $i + 1 );
+			$parts      = ms_split_flavor_name( $cart_item['product_id'], $slug );
+			$ordinal    = $labels[ $i ] ?? ( $i + 1 );
 			$label_text = $ordinal . ' ' . $base_label; // e.g., "First Variant"
 			$flavors_html .= '<div><strong>' . esc_html( $label_text ) . ':</strong> ' . esc_html( $parts['prefix'] ) . '</div>';
 		}
@@ -2365,6 +2373,7 @@ add_filter( 'woocommerce_cart_item_name', function ( $name, $cart_item, $cart_it
 
 	return $name . $output;
 }, 10, 3 );
+
 
 
 /**
@@ -2391,12 +2400,12 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     $order_qty  = (int) ($values['quantity'] ?? $item->get_quantity());
 
     $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
-    if ( ! is_array($quantities) ) $quantities = [];
+    $quantities = is_array($quantities) ? $quantities : [];
 
     $flavors_table = get_post_meta($product_id, '_custom_flavor_data', true);
-    if ( ! is_array($flavors_table) ) $flavors_table = [];
+    $flavors_table = is_array($flavors_table) ? $flavors_table : [];
 
-    // === NEW: dynamic base label ("Flavor" / "Variant" / etc.) ===
+    // === Dynamic base label ("Flavor" / "Variant" / etc.) ===
     if ( function_exists('ms_get_flavor_label_base') ) {
         $base_label = ms_get_flavor_label_base( $product_id );
     } else {
@@ -2421,7 +2430,7 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
 
     $labels = array('First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth');
 
-    // We'll collect which flavor slugs were Buy Back (or insufficient stock) at ORDER TIME.
+    // Collect which slugs were Buy Back / short at order time
     $buy_back_flavor_slugs = array();
 
     // Build quick index slug -> row
@@ -2433,11 +2442,10 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
         foreach ($custom['flavors'] as $i => $slug) {
             $parts = ms_split_flavor_name($product_id, $slug);
-            // --- CHANGED: dynamic label ---
             $label = ($labels[$i] ?? ($i+1).'th') . ' ' . $base_label;
 
             if ( ! $item->get_meta($label, true) ) {
-                // If the specific row had Buy Back enabled at order time, decorate the flavor name.
+                // Tag if Buy Back at order-time
                 $is_bbo_flavor = false;
                 if (isset($index[$slug])) {
                     $row = $flavors_table[$index[$slug]] ?? null;
@@ -2477,7 +2485,6 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
             // Line is Buy Back if any flavor is Buy Back OR need exceeds stock.
             if ($bbo || $need > $stock) {
                 $is_buy_back_line = true;
-                // If not already captured via bbo flag and it’s short on stock, persist it too.
                 if ($need > $stock) {
                     $buy_back_flavor_slugs[] = $slug;
                 }
@@ -2664,7 +2671,7 @@ function ms_rest_enrich_order_items($response, $order, $request) {
         $labels = ['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'];
         $flavor_names = [];
         foreach ( (array) ($custom['flavors'] ?? []) as $n => $slug ) {
-            $parts = ms_split_flavor_name($product_id, $slug);
+            $parts   = ms_split_flavor_name($product_id, $slug);
             $ordinal = $labels[$n] ?? ($n + 1) . 'th';
             $label   = $ordinal . ' ' . $base_label; // e.g., "Second Variant"
             $add_meta($label, $parts['prefix']);
@@ -2690,6 +2697,7 @@ function ms_rest_enrich_order_items($response, $order, $request) {
     $response->set_data($data);
     return $response;
 }
+
 
 // Hook both filter names for WooCommerce version compatibility (some use *_object).
 add_filter('woocommerce_rest_prepare_shop_order',        'ms_rest_enrich_order_items', 20, 3);
