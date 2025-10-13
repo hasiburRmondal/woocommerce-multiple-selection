@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.11.9
+ * Version: 2.11.10
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.11.10' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -2396,7 +2396,16 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     $flavors_table = get_post_meta($product_id, '_custom_flavor_data', true);
     if ( ! is_array($flavors_table) ) $flavors_table = [];
 
-    // (2) readable meta (Quantity / Nic Strength / First..Tenth Flavor)
+    // === NEW: dynamic base label ("Flavor" / "Variant" / etc.) ===
+    if ( function_exists('ms_get_flavor_label_base') ) {
+        $base_label = ms_get_flavor_label_base( $product_id );
+    } else {
+        $enabled    = get_post_meta($product_id, '_ms_flavor_label_enable', true) === 'yes';
+        $text       = $enabled ? trim((string) get_post_meta($product_id, '_ms_flavor_label_text', true)) : '';
+        $base_label = rtrim( $text !== '' ? $text : __('Flavor','woocommerce'), ':' );
+    }
+
+    // (2) readable meta (Quantity / Nic Strength / First..Tenth {BaseLabel})
     if ( isset($custom['key'], $quantities[$custom['key']]['title']) && ! $item->get_meta('Quantity', true) ) {
         $item->add_meta_data('Quantity', (string) $quantities[$custom['key']]['title'], true);
     }
@@ -2424,7 +2433,8 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
     if ( ! empty($custom['flavors']) && is_array($custom['flavors']) ) {
         foreach ($custom['flavors'] as $i => $slug) {
             $parts = ms_split_flavor_name($product_id, $slug);
-            $label = ($labels[$i] ?? ($i+1).'th') . ' Flavor';
+            // --- CHANGED: dynamic label ---
+            $label = ($labels[$i] ?? ($i+1).'th') . ' ' . $base_label;
 
             if ( ! $item->get_meta($label, true) ) {
                 // If the specific row had Buy Back enabled at order time, decorate the flavor name.
@@ -2499,6 +2509,7 @@ function ms_on_create_order_line_item( $item, $cart_item_key, $values, $order ) 
         $order->add_order_note(__('This order contains Buy Back items (will fulfill as stock arrives).', 'woocommerce'));
     }
 }
+
 
 /**
  * Hide Buy Back labels/fields from customer views (My Account, Thank You, Emails),
