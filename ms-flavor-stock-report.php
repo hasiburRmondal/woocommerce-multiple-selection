@@ -139,7 +139,7 @@ function ms_flavor_stock_report_admin_page() {
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, ['SKU', 'Product Name', 'Taxonomy Name', 'Flavor', 'Nic Strength', 'Stock', 'Status']);
+        fputcsv($out, ['SKU', 'Product Name', 'Taxonomy Name', 'Variant', 'Nic Strength', 'Stock', 'Status']);
         foreach ($rows as $row) {
             $taxonomy_obj  = get_taxonomy($row['taxonomy']);
             $taxonomy_name = $taxonomy_obj ? $taxonomy_obj->labels->singular_name : $row['taxonomy'];
@@ -160,12 +160,12 @@ function ms_flavor_stock_report_admin_page() {
 
     ?>
     <div class="wrap">
-        <h1><?php _e('Flavor Stock Report', 'woocommerce'); ?></h1>
+        <h1><?php _e('Variant Stock Report', 'woocommerce'); ?></h1>
 
         <!-- Search & Status Filter -->
         <form method="get" style="margin-bottom:20px;">
             <input type="hidden" name="page" value="ms-flavor-stock-report" />
-            <input type="text" name="s" value="<?php echo esc_attr($search); ?>" placeholder="Search SKU, Product, Taxonomy, Flavor, or Stock" style="width: 300px;" />
+            <input type="text" name="s" value="<?php echo esc_attr($search); ?>" placeholder="Search SKU, Product, Taxonomy, Variant, or Stock" style="width: 300px;" />
             <select name="status_filter" style="margin-left:10px;">
                 <option value=""><?php _e('All Status', 'woocommerce'); ?></option>
                 <option value="In Stock" <?php selected($status_filter, 'In Stock'); ?>>In Stock</option>
@@ -188,7 +188,7 @@ function ms_flavor_stock_report_admin_page() {
                     <th>SKU</th>
                     <th>Product Name</th>
                     <th>Taxonomy Name</th>
-                    <th>Flavor</th>
+                    <th>Variant</th>
                     <th>Nic Strength</th>
                     <th>Stock</th>
                     <th>Status</th>
@@ -196,7 +196,7 @@ function ms_flavor_stock_report_admin_page() {
             </thead>
             <tbody>
                 <?php if (empty($rows_to_display)) : ?>
-                    <tr><td colspan="8">No flavors found.</td></tr>
+                    <tr><td colspan="8">No Variants found.</td></tr>
                 <?php else: ?>
                     <?php foreach ($rows_to_display as $row): ?>
                         <?php

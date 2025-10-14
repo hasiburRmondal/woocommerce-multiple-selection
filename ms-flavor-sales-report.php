@@ -166,7 +166,7 @@ function ms_flavor_sales_report_admin_page() {
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, ['SKU', 'Product Name', 'Taxonomy Name', 'Flavor', 'Nic Strength', 'Sales Qty']);
+        fputcsv($out, ['SKU', 'Product Name', 'Taxonomy Name', 'Variant', 'Nic Strength', 'Sales Qty']);
         foreach ($flavors_data as $slug => $data) {
             $taxonomy_obj  = get_taxonomy($data['taxonomy']);
             $taxonomy_name = $taxonomy_obj ? $taxonomy_obj->labels->singular_name : $data['taxonomy'];
@@ -193,7 +193,7 @@ function ms_flavor_sales_report_admin_page() {
     // HTML Output
     ?>
     <div class="wrap">
-        <h1><?php _e('Flavor Sales Report (Completed Orders Only)', 'woocommerce'); ?></h1>
+        <h1><?php _e('Variant Sales Report (Completed Orders Only)', 'woocommerce'); ?></h1>
         <form method="get" style="margin-bottom:20px;">
             <input type="hidden" name="page" value="ms-flavor-sales-report" />
             &nbsp; From:
@@ -215,14 +215,14 @@ function ms_flavor_sales_report_admin_page() {
                     <th>SKU</th>
                     <th>Product Name</th>
                     <th>Taxonomy Name</th>
-                    <th>Flavor</th>
+                    <th>Variant</th>
                     <th>Nic Strength</th>
                     <th>Sales Qty</th>
                 </tr>
             </thead>
             <tbody>
                 <?php if (empty($flavors_data)) : ?>
-                    <tr><td colspan="7">No flavor data found.</td></tr>
+                    <tr><td colspan="7">No variant data found.</td></tr>
                 <?php else: ?>
                     <?php $row_num = 1; foreach ($flavors_data as $slug => $data): ?>
                         <?php

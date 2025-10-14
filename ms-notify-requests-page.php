@@ -64,7 +64,7 @@ function ms_render_notify_requests_page() {
 
         $output = fopen('php://output', 'w');
         // Added SKU as separate column and taxonomy label
-        fputcsv($output, ['Name', 'Email', 'Product', 'Taxonomy', 'Flavor', 'SKU', 'Nic Strength', 'Submitted At', 'Status']);
+        fputcsv($output, ['Name', 'Email', 'Product', 'Taxonomy', 'Variant', 'SKU', 'Nic Strength', 'Submitted At', 'Status']);
 
         foreach ($requests as $req) {
             $product_title = get_the_title($req->product_id);
@@ -153,7 +153,7 @@ function ms_render_notify_requests_page() {
                     <th>Email</th>
                     <th>Product</th>
                     <th>Taxonomy</th>
-                    <th>Flavor</th>
+                    <th>Variant</th>
                     <th>Nic Strength</th>
                     <th>Submitted At</th>
                     <th>Status</th>

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.12.0
+ * Version: 2.12.1
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.12.0' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.12.1' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -476,7 +476,7 @@ add_action('woocommerce_product_data_panels', function () {
     ?>
 
     <p class="form-field custom_flavor_taxonomy_field show_if_multiple_selection">
-        <label for="custom_flavor_taxonomy"><?php esc_html_e('Flavor Attribute', 'woocommerce'); ?></label>
+        <label for="custom_flavor_taxonomy"><?php esc_html_e('Variant Attribute', 'woocommerce'); ?></label>
         <select id="custom_flavor_taxonomy" name="custom_flavor_taxonomy" style="min-width:180px;">
             <option value=""><?php esc_html_e('Select an attribute taxonomy', 'woocommerce'); ?></option>
             <?php foreach ($taxonomies as $tax) : ?>
@@ -511,8 +511,8 @@ jQuery(function($){
             <tr>
 				<th style="width:28px;">↕</th>
 				<th>Title</th>
-				<th>Display Flavor</th>
-				<th>Qty/Flavor</th>
+				<th>Display Variant</th>
+				<th>Qty/Variant</th>
 				<th>Regular Price</th><th>Price</th>
 			    <th>
 					<?php
@@ -542,7 +542,7 @@ jQuery(function($){
     </table>
     <button type="button" class="button add_quantity_row"><?php esc_html_e('Add Quantity', 'woocommerce'); ?></button>
 
-    <p style="margin-top:14px;"><strong><?php esc_html_e('Flavor Options', 'woocommerce'); ?></strong></p>
+    <p style="margin-top:14px;"><strong><?php esc_html_e('Variant Options', 'woocommerce'); ?></strong></p>
     <div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
         <!-- <button type="button" class="button" id="bulk-add-btn"><?php esc_html_e('Bulk Add', 'woocommerce'); ?></button> -->
         <button type="button" class="button" id="ms-export-attr-terms"><?php esc_html_e('Export', 'woocommerce'); ?></button>
@@ -588,7 +588,7 @@ jQuery(function($){
     <p class="form-field show_if_multiple_selection">
         <label for="split_flavor_mode">
             <input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked(get_post_meta($product_id, '_split_flavor_enabled', true), 'yes'); ?> />
-            <?php esc_html_e('Enable Split Flavor Mode', 'woocommerce'); ?>
+            <?php esc_html_e('Enable Split Variant Mode', 'woocommerce'); ?>
         </label>
     </p>
 
@@ -607,7 +607,7 @@ jQuery(function($){
         <thead>
             <tr>
                 <th style="width:28px;">↕</th>
-                <th><?php esc_html_e('Flavor', 'woocommerce'); ?></th>
+                <th><?php esc_html_e('Variant', 'woocommerce'); ?></th>
                 <th><?php esc_html_e('SKU', 'woocommerce'); ?></th>
                 <th><?php esc_html_e('Stock Qty', 'woocommerce'); ?></th>
                 <th><input type="checkbox" id="buy_back_order_all" /> <?php esc_html_e('Buy Back', 'woocommerce'); ?></th>
@@ -636,7 +636,7 @@ jQuery(function($){
         </tbody>
     </table>
 
-    <button type="button" class="button add_flavor_row"><?php esc_html_e('Add Flavor', 'woocommerce'); ?></button>
+    <button type="button" class="button add_flavor_row"><?php esc_html_e('Add Variant', 'woocommerce'); ?></button>
 
     <input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
     <input type="hidden" id="custom_flavor_data"   name="custom_flavor_data"   value="">
@@ -796,7 +796,7 @@ jQuery(function($){
             e.preventDefault();
             const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
             const product_id = parseInt($panel.find('#ms_product_id').val(), 10) || 0;
-            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Variant Attribute first.', 'woocommerce')); ?>'); return; }
             $.ajax({
               url: ajaxurl, method:'POST', dataType:'json',
               data:{ action:'ms_export_attr_terms', taxonomy, product_id, security:$panel.find('#ms_admin_terms_nonce').val() },
@@ -813,7 +813,7 @@ jQuery(function($){
           .on('click.ms-ei', '#ms-import-attr-terms', function(e){
             e.preventDefault();
             const taxonomy = $panel.find('#custom_flavor_taxonomy').val() || '';
-            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Flavor Attribute first.', 'woocommerce')); ?>'); return; }
+            if (!taxonomy){ alert('<?php echo esc_js(__('Please select a Variant Attribute first.', 'woocommerce')); ?>'); return; }
             $panel.find('#ms-import-textarea').val('');
             $panel.find('#ms-import-modal').css('display','flex');
           })
@@ -921,7 +921,7 @@ jQuery(function($){
         // taxonomy field change inside our panel
         $panel.off('change.ms-tax', '#custom_flavor_taxonomy').on('change.ms-tax', '#custom_flavor_taxonomy', function(){
           if ($panel.find('#flavor-repeater tbody tr').length){
-            if (!confirm('<?php echo esc_js('Changing the Flavor Attribute will remove all current Flavor Options. Do you want to proceed?'); ?>')){
+            if (!confirm('<?php echo esc_js('Changing the Variant Attribute will remove all current Variant Options. Do you want to proceed?'); ?>')){
               this.value = this.defaultValue || ''; return false;
             }
           }
@@ -997,7 +997,7 @@ add_action('wp_ajax_ms_export_attr_terms', function () {
         $taxonomy = ms_get_flavor_taxonomy($product_id);
     }
     if ( ! $taxonomy || ! taxonomy_exists($taxonomy) ) {
-        wp_send_json_error('Invalid or missing flavor attribute taxonomy.', 400);
+        wp_send_json_error('Invalid or missing variant attribute taxonomy.', 400);
     }
 
     // Read only the product’s saved flavor rows
