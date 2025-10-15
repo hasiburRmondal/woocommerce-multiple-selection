@@ -31,15 +31,15 @@ function ms_send_low_stock_email($rows, $context = 'Update') {
     };
     // $to = 'hasibur@techievolve.com'; // Change to dynamic admin email if needed
     $to = $admin_mail;
-    $subject = 'Low Stock Alert - Flavor ' . $context;
+    $subject = 'Low Stock Alert - Variant ' . $context;
     $headers = [
     'Content-Type: text/html; charset=UTF-8',
     'From: ' . get_bloginfo('name') . ' <' . trim($admin_email) . '>',
 ];
 
 
-    $message = '<h2>Low Stock / Out of Stock Flavors</h2><table border="1" cellpadding="5" cellspacing="0">';
-    $message .= '<tr><th>SKU</th><th>Product</th><th>Flavor</th><th>Strength</th><th>Stock</th><th>Status</th></tr>';
+    $message = '<h2>Low Stock / Out of Stock Variants</h2><table border="1" cellpadding="5" cellspacing="0">';
+    $message .= '<tr><th>SKU</th><th>Product</th><th>Variant</th><th>Strength</th><th>Stock</th><th>Status</th></tr>';
     foreach ($rows as $r) {
         $message .= '<tr>';
         $message .= '<td>' . esc_html($r['sku']) . '</td>';
