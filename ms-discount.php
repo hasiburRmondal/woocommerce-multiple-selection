@@ -11,7 +11,7 @@ class MSPT_BXGY {
 	 * CHANGE THIS to your top-level parent menu slug (from add_menu_page).
 	 * Example: const PARENT_MENU_SLUG = 'multiple-selection-product-type';
 	 */
-	const PARENT_MENU_SLUG = 'your-parent-plugin-slug';
+	const PARENT_MENU_SLUG = 'wmsp-type';
 
 	const OPT_KEY   = 'mspt_bxgy_settings';
 	const META_FREE = '_mspt_bxgy_free_item';
