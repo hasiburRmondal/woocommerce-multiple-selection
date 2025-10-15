@@ -11,7 +11,7 @@ class MSPT_BXGY {
 	 * CHANGE THIS to your top-level parent menu slug (from add_menu_page).
 	 * Example: const PARENT_MENU_SLUG = 'multiple-selection-product-type';
 	 */
-	const PARENT_MENU_SLUG = 'wmsp-type';
+	const PARENT_MENU_SLUG = 'your-parent-plugin-slug';
 
 	const OPT_KEY   = 'mspt_bxgy_settings';
 	const META_FREE = '_mspt_bxgy_free_item';
@@ -92,7 +92,7 @@ class MSPT_BXGY {
 				?>
 			</form>
 			<p style="opacity:.8;margin-top:8px;">
-				<b>Threshold uses effective units:</b> (cart quantity × hold_qty).<br/>
+				<b>Threshold uses effective units:</b> (cart quantity × display_variant × hold_qty).<br/>
 				Example: If “By Box (5)” is set, 1 in cart counts as 5 toward the threshold.
 			</p>
 		</div>
@@ -177,24 +177,29 @@ class MSPT_BXGY {
 	 * ================== */
 
 	/**
-	 * Resolve hold quantity for an item.
-	 * Priority:
-	 * 1) Cart item value (keys below)
-	 * 2) Product meta fallback
-	 * 3) Default 1
+	 * Resolve display_variant (e.g., 3 from "3pc")
 	 */
-	private function resolve_hold_qty( array $item ): int {
-		// Add/adjust keys to match your parent plugin's cart item structure.
-		$keys = [ 'hold_qty', 'mspt_hold_qty', 'bybox_qty', 'pack_qty', 'variant_qty' ];
+	private function resolve_display_variant( array $item ): int {
+		$keys = [ 'display_variant', 'mspt_display_variant', 'variant_display', 'box_display', 'qty_display' ];
 		foreach ( $keys as $k ) {
 			if ( isset( $item[ $k ] ) && (int) $item[ $k ] > 0 ) {
 				return (int) $item[ $k ];
 			}
 		}
 
-		// Product meta fallback (adjust meta keys if needed)
+		// Look for Quantity: 3pc type label
+		$label_keys = [ 'Quantity', 'quantity_label', 'qty_label', 'Qty Label', 'Qty' ];
+		foreach ( $label_keys as $lk ) {
+			if ( isset( $item[ $lk ] ) && is_string( $item[ $lk ] ) ) {
+				if ( preg_match( '/(\d+)\s*pc/i', $item[ $lk ], $m ) ) {
+					return max( 1, (int) $m[1] );
+				}
+			}
+		}
+
+		// Check if display_variant can be pulled from metadata
 		if ( isset( $item['data'] ) && is_a( $item['data'], 'WC_Product' ) ) {
-			$meta_keys = [ '_hold_qty', 'hold_qty', '_mspt_hold_qty', '_pack_qty' ];
+			$meta_keys = [ '_display_variant', 'display_variant', '_mspt_display_variant' ];
 			foreach ( $meta_keys as $mk ) {
 				$v = $item['data']->get_meta( $mk, true );
 				if ( $v !== '' && (int) $v > 0 ) {
@@ -202,11 +207,32 @@ class MSPT_BXGY {
 				}
 			}
 		}
+
+		return 1; // default to 1
+	}
+
+	/**
+	 * Resolve hold quantity (Qty/Variant column)
+	 */
+	private function resolve_hold_qty( array $item ): int {
+		$keys = [ 'hold_qty', 'mspt_hold_qty', 'bybox_qty', 'pack_qty', 'variant_qty' ];
+		foreach ( $keys as $k ) {
+			if ( isset( $item[ $k ] ) && (int) $item[ $k ] > 0 ) {
+				return (int) $item[ $k ];
+			}
+		}
+		if ( isset( $item['data'] ) && is_a( $item['data'], 'WC_Product' ) ) {
+			$meta_keys = [ '_hold_qty', 'hold_qty', '_mspt_hold_qty', '_pack_qty', 'variant_qty' ];
+			foreach ( $meta_keys as $mk ) {
+				$v = $item['data']->get_meta( $mk, true );
+				if ( $v !== '' && (int) $v > 0 ) return (int) $v;
+			}
+		}
 		return 1;
 	}
 
 	/**
-	 * Calculate eligible effective quantity (qty × hold_qty) and subtotal (money) for selected categories.
+	 * Calculate eligible effective quantity (qty × display_variant × hold_qty) and subtotal (money) for selected categories.
 	 * Free items do not count toward the threshold.
 	 */
 	private function eligible_qty_and_subtotal( $cart, $opts ): array {
@@ -219,12 +245,13 @@ class MSPT_BXGY {
 			if ( ! $product ) continue;
 			if ( ! $this->in_selected_cats( $product, $opts ) ) continue;
 
-			$cart_qty       = (int) $item['quantity'];
-			$hold_qty       = $this->resolve_hold_qty( $item );
-			$effective_units= max( 0, $cart_qty * $hold_qty );
+			$cart_qty        = (int) $item['quantity'];
+			$display_variant = $this->resolve_display_variant( $item ); // e.g., 3 from "3pc"
+			$hold_qty        = $this->resolve_hold_qty( $item );        // e.g., Qty/Variant column
+			$effective_units = max( 0, $cart_qty * $display_variant * $hold_qty );
 
 			$qty      += $effective_units;
-			$subtotal += (float) $item['line_subtotal']; // keep monetary subtotal as-is
+			$subtotal += (float) $item['line_subtotal']; // money subtotal unchanged
 		}
 		return [ $qty, $subtotal ];
 	}
