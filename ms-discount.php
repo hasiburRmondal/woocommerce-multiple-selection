@@ -1,22 +1,20 @@
 <?php
 /**
- * ===============================
- * Buy X Get Y – Submenu + Logic
- * ===============================
- * Drop this code into your existing parent plugin file.
- * 1) Set PARENT_MENU_SLUG to your plugin's top-level menu slug.
- * 2) Visit: Your Plugin → Buy X Get Y
+ * Buy X Get Y (submenu + logic) for your existing parent plugin
  */
-if ( ! defined( 'ABSPATH' ) ) { exit; }
+if ( ! defined( 'ABSPATH' ) ) exit;
 
 if ( ! class_exists( 'MSPT_BXGY' ) ) :
 
 class MSPT_BXGY {
-	// CHANGE THIS to your plugin's top-level menu slug from add_menu_page(...)
+	/**
+	 * CHANGE THIS to your top-level parent menu slug (from add_menu_page).
+	 * Example: const PARENT_MENU_SLUG = 'multiple-selection-product-type';
+	 */
 	const PARENT_MENU_SLUG = 'wmsp-type';
 
-	const OPT_KEY    = 'mspt_bxgy_settings';
-	const META_FREE  = '_mspt_bxgy_free_item';
+	const OPT_KEY   = 'mspt_bxgy_settings';
+	const META_FREE = '_mspt_bxgy_free_item';
 
 	public function __construct() {
 		// Admin UI
@@ -30,16 +28,16 @@ class MSPT_BXGY {
 		add_action( 'woocommerce_cart_calculate_fees',      [ $this, 'apply_percentage_or_fixed' ], 20 );
 	}
 
-	/* -----------------------
-	 * Admin: submenu + fields
-	 * ----------------------- */
+	/* =========================
+	 * Admin: submenu + settings
+	 * ========================= */
 	public function add_submenu_page() {
 		add_submenu_page(
-			self::PARENT_MENU_SLUG,        // parent slug (your plugin)
-			'Buy X Get Y',                 // page title
-			'Buy X Get Y',                 // menu title
-			'manage_options',              // capability
-			'mspt-bxgy',                   // submenu slug
+			self::PARENT_MENU_SLUG,   // parent menu slug
+			'Buy X Get Y',            // page title
+			'Buy X Get Y',            // menu title
+			'manage_options',         // capability
+			'mspt-bxgy',              // submenu slug
 			[ $this, 'render_settings_page' ]
 		);
 	}
@@ -49,13 +47,13 @@ class MSPT_BXGY {
 
 		add_settings_section( 'mspt_bxgy_main', 'Promotion Rule', '__return_false', 'mspt_bxgy' );
 
-		add_settings_field( 'qty_threshold',   'Quantity threshold (X)', [ $this, 'field_qty_threshold'   ], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'categories',      'Eligible Categories',    [ $this, 'field_categories'      ], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'discount_type',   'Discount Type',          [ $this, 'field_discount_type'   ], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'percentage_value','Percentage (%)',         [ $this, 'field_percentage_value'], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'fixed_value',     'Fixed amount',           [ $this, 'field_fixed_value'     ], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'free_products',   'Free product IDs',       [ $this, 'field_free_products'   ], 'mspt_bxgy', 'mspt_bxgy_main' );
-		add_settings_field( 'auto_add_free',   'Auto-add free item',     [ $this, 'field_auto_add_free'   ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'qty_threshold',    'Quantity threshold (X)', [ $this, 'field_qty_threshold'     ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'categories',       'Eligible Categories',    [ $this, 'field_categories'        ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'discount_type',    'Discount Type',          [ $this, 'field_discount_type'     ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'percentage_value', 'Percentage (%)',         [ $this, 'field_percentage_value'  ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'fixed_value',      'Fixed amount',           [ $this, 'field_fixed_value'       ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'free_products',    'Free product IDs',       [ $this, 'field_free_products'     ], 'mspt_bxgy', 'mspt_bxgy_main' );
+		add_settings_field( 'auto_add_free',    'Auto-add free item',     [ $this, 'field_auto_add_free'     ], 'mspt_bxgy', 'mspt_bxgy_main' );
 	}
 
 	private function get_settings() {
@@ -93,15 +91,17 @@ class MSPT_BXGY {
 				submit_button();
 				?>
 			</form>
-			<p style="opacity:.75;margin-top:8px;">
-				Example: set threshold <code>10</code>, pick your “Disposables” category, choose “Free product”, and enter product IDs (e.g., <code>123,456</code>).
-				If the customer buys 20, they get 2 freebies (auto-added).
+			<p style="opacity:.8;margin-top:8px;">
+				<b>Threshold uses effective units:</b> (cart quantity × hold_qty).<br/>
+				Example: If “By Box (5)” is set, 1 in cart counts as 5 toward the threshold.
 			</p>
 		</div>
 		<?php
 	}
 
-	// Fields
+	/* =======
+	 * Fields
+	 * ======= */
 	public function field_qty_threshold() {
 		$opts = $this->get_settings();
 		printf(
@@ -128,7 +128,7 @@ class MSPT_BXGY {
 	public function field_discount_type() {
 		$opts = $this->get_settings();
 		?>
-		<select name="<?php echo esc_attr( self::OPT_KEY ); ?>[discount_type]" id="mspt_bxgy_discount_type">
+		<select name="<?php echo esc_attr( self::OPT_KEY ); ?>[discount_type]">
 			<option value="free_product" <?php selected( $opts['discount_type'], 'free_product' ); ?>>Free product</option>
 			<option value="percentage"   <?php selected( $opts['discount_type'], 'percentage' ); ?>>Percentage</option>
 			<option value="fixed"        <?php selected( $opts['discount_type'], 'fixed' ); ?>>Fixed amount</option>
@@ -139,7 +139,7 @@ class MSPT_BXGY {
 	public function field_percentage_value() {
 		$opts = $this->get_settings();
 		printf(
-			'<input type="number" step="0.01" min="0" name="%s[percentage_value]" value="%s" class="small-text"/> %% (per multiple)',
+			'<input type="number" step="0.01" min="0" name="%s[percentage_value]" value="%s" class="small-text"/> %% <small>(per multiple)</small>',
 			esc_attr( self::OPT_KEY ),
 			$opts['percentage_value'] === '' ? '' : esc_attr( $opts['percentage_value'] )
 		);
@@ -148,7 +148,7 @@ class MSPT_BXGY {
 	public function field_fixed_value() {
 		$opts = $this->get_settings();
 		printf(
-			'<input type="number" step="0.01" min="0" name="%s[fixed_value]" value="%s" class="small-text"/> (per multiple)',
+			'<input type="number" step="0.01" min="0" name="%s[fixed_value]" value="%s" class="small-text"/> <small>(per multiple)</small>',
 			esc_attr( self::OPT_KEY ),
 			$opts['fixed_value'] === '' ? '' : esc_attr( $opts['fixed_value'] )
 		);
@@ -157,7 +157,7 @@ class MSPT_BXGY {
 	public function field_free_products() {
 		$opts = $this->get_settings();
 		printf(
-			'<input type="text" style="min-width:320px" name="%s[free_products]" value="%s" placeholder="e.g., 123,456"/> <small>First purchasable/in-stock ID is used.</small>',
+			'<input type="text" style="min-width:320px" name="%s[free_products]" value="%s" placeholder="e.g., 123,456"/> <small>First valid ID is used. Multiplies per threshold.</small>',
 			esc_attr( self::OPT_KEY ),
 			esc_attr( $opts['free_products'] )
 		);
@@ -172,37 +172,77 @@ class MSPT_BXGY {
 		);
 	}
 
-	/* -----------------------
-	 * Helpers
-	 * ----------------------- */
-	private function parse_free_ids( $opts ): array {
-		return array_values( array_unique( array_filter( array_map( 'absint', array_map( 'trim', explode( ',', (string) $opts['free_products'] ) ) ) ) ) );
+	/* ==================
+	 * Core helper logic
+	 * ================== */
+
+	/**
+	 * Resolve hold quantity for an item.
+	 * Priority:
+	 * 1) Cart item value (keys below)
+	 * 2) Product meta fallback
+	 * 3) Default 1
+	 */
+	private function resolve_hold_qty( array $item ): int {
+		// Add/adjust keys to match your parent plugin's cart item structure.
+		$keys = [ 'hold_qty', 'mspt_hold_qty', 'bybox_qty', 'pack_qty', 'variant_qty' ];
+		foreach ( $keys as $k ) {
+			if ( isset( $item[ $k ] ) && (int) $item[ $k ] > 0 ) {
+				return (int) $item[ $k ];
+			}
+		}
+
+		// Product meta fallback (adjust meta keys if needed)
+		if ( isset( $item['data'] ) && is_a( $item['data'], 'WC_Product' ) ) {
+			$meta_keys = [ '_hold_qty', 'hold_qty', '_mspt_hold_qty', '_pack_qty' ];
+			foreach ( $meta_keys as $mk ) {
+				$v = $item['data']->get_meta( $mk, true );
+				if ( $v !== '' && (int) $v > 0 ) {
+					return (int) $v;
+				}
+			}
+		}
+		return 1;
 	}
 
+	/**
+	 * Calculate eligible effective quantity (qty × hold_qty) and subtotal (money) for selected categories.
+	 * Free items do not count toward the threshold.
+	 */
+	private function eligible_qty_and_subtotal( $cart, $opts ): array {
+		$qty = 0; $subtotal = 0.0;
+
+		foreach ( $cart->get_cart() as $item ) {
+			if ( ! empty( $item[ self::META_FREE ] ) ) continue;
+
+			$product = isset( $item['data'] ) ? $item['data'] : null;
+			if ( ! $product ) continue;
+			if ( ! $this->in_selected_cats( $product, $opts ) ) continue;
+
+			$cart_qty       = (int) $item['quantity'];
+			$hold_qty       = $this->resolve_hold_qty( $item );
+			$effective_units= max( 0, $cart_qty * $hold_qty );
+
+			$qty      += $effective_units;
+			$subtotal += (float) $item['line_subtotal']; // keep monetary subtotal as-is
+		}
+		return [ $qty, $subtotal ];
+	}
+
+	/** Category check */
 	private function in_selected_cats( $product, $opts ): bool {
 		if ( empty( $opts['categories'] ) ) return true;
 		$terms = wp_get_post_terms( $product->get_id(), 'product_cat', [ 'fields' => 'ids' ] );
 		return (bool) array_intersect( $opts['categories'], $terms );
 	}
 
-	private function eligible_qty_and_subtotal( $cart, $opts ): array {
-		$qty = 0; $subtotal = 0.0;
-		foreach ( $cart->get_cart() as $item ) {
-			if ( ! empty( $item[ self::META_FREE ] ) ) continue;
-			$product = $item['data'];
-			if ( ! $product ) continue;
-			if ( ! $this->in_selected_cats( $product, $opts ) ) continue;
-			$qty      += (int) $item['quantity'];
-			$subtotal += (float) $item['line_subtotal'];
-		}
-		return [ $qty, $subtotal ];
-	}
-
+	/** Multiples of threshold based on effective qty */
 	private function multiples( $qty, $threshold ): int {
 		$threshold = max( 1, (int) $threshold );
 		return (int) floor( (int) $qty / $threshold );
 	}
 
+	/** Pick first valid free product from candidate IDs */
 	private function pick_free_pid( array $candidates ): ?int {
 		foreach ( $candidates as $pid ) {
 			$p = wc_get_product( $pid );
@@ -211,9 +251,13 @@ class MSPT_BXGY {
 		return null;
 	}
 
-	/* -----------------------
-	 * Cart maintenance
-	 * ----------------------- */
+	private function parse_free_ids( $opts ): array {
+		return array_values( array_unique( array_filter( array_map( 'absint', array_map( 'trim', explode( ',', (string) $opts['free_products'] ) ) ) ) ) );
+	}
+
+	/* =====================
+	 * Cart lifecycle hooks
+	 * ===================== */
 	public function restore_free_flag( $cart ) {
 		foreach ( $cart->get_cart() as $key => $item ) {
 			if ( isset( $item[ self::META_FREE ] ) && $item[ self::META_FREE ] ) {
@@ -284,23 +328,25 @@ class MSPT_BXGY {
 
 		$opts = $this->get_settings();
 		list( $qty, $subtotal ) = $this->eligible_qty_and_subtotal( $cart, $opts );
-		$m = $this->multiples( $qty, $opts['qty_threshold'] );
-		if ( $m < 1 ) return;
+		$multiples = $this->multiples( $qty, $opts['qty_threshold'] );
+		if ( $multiples < 1 ) return;
 
+		// Percentage discount per multiple on eligible subtotal
 		if ( $opts['discount_type'] === 'percentage' && $opts['percentage_value'] !== '' ) {
 			$rate = max( 0.0, (float) $opts['percentage_value'] );
-			if ( $rate > 0 ) {
-				$discount = ( $rate / 100.0 ) * (float) $subtotal * $m;
+			if ( $rate > 0 && $subtotal > 0 ) {
+				$discount = ( $rate / 100.0 ) * (float) $subtotal * $multiples;
 				if ( $discount > 0 ) {
-					$cart->add_fee( sprintf( 'Promotion (%s%% × %dx)', $rate, $m ), -1 * $discount, false );
+					$cart->add_fee( sprintf( 'Promotion (%s%% × %dx)', $rate, $multiples ), -1 * $discount, false );
 				}
 			}
 		}
 
+		// Fixed amount discount per multiple
 		if ( $opts['discount_type'] === 'fixed' && $opts['fixed_value'] !== '' ) {
 			$amt = max( 0.0, (float) $opts['fixed_value'] );
 			if ( $amt > 0 ) {
-				$cart->add_fee( sprintf( 'Promotion (fixed × %dx)', $m ), -1 * ( $amt * $m ), false );
+				$cart->add_fee( sprintf( 'Promotion (fixed × %dx)', $multiples ), -1 * ( $amt * $multiples ), false );
 			}
 		}
 	}
