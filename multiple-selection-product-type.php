@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.13.6
+ * Version: 2.13.7
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.6' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.7' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -507,15 +507,26 @@ jQuery(function($){
 </script>
 
         <!-- Bulk Quantity Option Section -->
-        <div style="display:flex; gap:10px; align-items:center; margin:8px 0 14px;">
-            <label for="bulk_qty_range"><?php esc_html_e('Bulk Range:', 'woocommerce'); ?></label>
+<!-- Bulk Quantity Option Section -->
+<table class="widefat" style="margin-bottom: 14px;">
+    <tr>
+        <th style="width: 100px;"><?php esc_html_e('Bulk Range:', 'woocommerce'); ?></th>
+        <td style="width: 80px;">
             <input type="number" id="bulk_qty_range" min="1" value="1" style="width:60px;" placeholder="<?php esc_attr_e('e.g. 4', 'woocommerce'); ?>" />
-            <label for="bulk_qty_price"><?php esc_html_e('Base Price:', 'woocommerce'); ?></label>
+        </td>
+        <th style="width: 100px;"><?php esc_html_e('Base Price:', 'woocommerce'); ?></th>
+        <td style="width: 100px;">
             <input type="number" id="bulk_qty_price" step="any" min="0" value="0" style="width:80px;" placeholder="<?php esc_attr_e('e.g. 10.00', 'woocommerce'); ?>" />
-            <label for="bulk_qty_title"><?php esc_html_e('Base Title:', 'woocommerce'); ?></label>
+        </td>
+        <th style="width: 100px;"><?php esc_html_e('Base Title:', 'woocommerce'); ?></th>
+        <td style="width: 100px;">
             <input type="text" id="bulk_qty_title" value="pc" style="width:60px;" placeholder="<?php esc_attr_e('e.g. pc', 'woocommerce'); ?>" />
+        </td>
+        <td style="width: 150px;">
             <button type="button" id="bulk-qty-option-btn" class="button"><?php esc_html_e('Bulk QTY Option', 'woocommerce'); ?></button>
-        </div>
+        </td>
+    </tr>
+</table>
 
     <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
     <table id="quantity-repeater" class="widefat">
