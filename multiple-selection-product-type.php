@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.13.9
+ * Version: 2.13.10
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.9' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.10' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -837,6 +837,24 @@ jQuery(function($){
             $panel.find('#bulk-flavor-select-stock').val('');
             initFlavorSortable();
         });
+
+        // Helper function to generate a random alphanumeric 6-character string
+        function getRandomAlphanumeric(length = 6) {
+            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+            let result = '';
+            for (let i = 0; i < length; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        }
+
+        // Helper function to generate and set a unique SKU
+        function generateUniqueSKU($row, selectedVariant) {
+            const skuBase = selectedVariant.replace(/\s+/g, '-').toLowerCase();
+            const randomString = getRandomAlphanumeric(6);
+            const uniqueSKU = `${skuBase}-${randomString}`;
+            $row.find('.sku').val(uniqueSKU);
+        }
 
         // save hidden fields on submit
         $('#post').off('submit.ms').on('submit.ms', function(){
