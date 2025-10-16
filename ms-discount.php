@@ -1,6 +1,7 @@
 <?php
 /**
  * Buy X Get Y (submenu + logic) for your existing parent plugin
+ * Threshold uses: effective_units = (sum of hold_qtys on the line) × cart line qty
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 
@@ -92,8 +93,8 @@ class MSPT_BXGY {
 				?>
 			</form>
 			<p style="opacity:.8;margin-top:8px;">
-				<b>Threshold uses effective units:</b> (cart quantity × hold_qty).<br/>
-				Example: If “By Box (5)” is set, 1 in cart counts as 5 toward the threshold.
+				<b>Threshold uses effective units:</b> (sum of line hold_qty) × (cart line quantity).<br/>
+				Examples: 3pc ⇒ three flavors each hold_qty=1 ⇒ sum=3. By Box ⇒ one flavor hold_qty=5 ⇒ sum=5.
 			</p>
 		</div>
 		<?php
@@ -177,28 +178,51 @@ class MSPT_BXGY {
 	 * ================== */
 
 	/**
-	 * Resolve hold quantity (Qty/Variant column)
+	 * Sum the hold_qty for the selected variant/flavors on this cart line.
+	 * Expected cart item shapes supported:
+	 *  - $item['hold_qty']                 => int
+	 *  - $item['flavor_hold_qtys']         => int[] (array of hold_qty per flavor)
+	 * Fallback to product meta keys if not present.
 	 */
-	private function resolve_hold_qty( array $item ): int {
-		$keys = [ 'hold_qty', 'mspt_hold_qty', 'bybox_qty', 'pack_qty', 'variant_qty' ];
-		foreach ( $keys as $k ) {
+	private function sum_line_hold_qty( array $item ): int {
+		// Case: array of flavor hold_qtys (most accurate for multi-flavor variants)
+		if ( isset( $item['flavor_hold_qtys'] ) && is_array( $item['flavor_hold_qtys'] ) ) {
+			$total = 0;
+			foreach ( $item['flavor_hold_qtys'] as $hq ) {
+				$total += (int) $hq;
+			}
+			if ( $total > 0 ) return $total;
+		}
+
+		// Case: single hold_qty on the cart item
+		if ( isset( $item['hold_qty'] ) && (int) $item['hold_qty'] > 0 ) {
+			return (int) $item['hold_qty'];
+		}
+		// Alternate keys used by some builds
+		$alt_keys = [ 'mspt_hold_qty', 'variant_qty', 'pack_qty', 'bybox_qty' ];
+		foreach ( $alt_keys as $k ) {
 			if ( isset( $item[ $k ] ) && (int) $item[ $k ] > 0 ) {
 				return (int) $item[ $k ];
 			}
 		}
+
+		// Fallback: product meta
 		if ( isset( $item['data'] ) && is_a( $item['data'], 'WC_Product' ) ) {
-			$meta_keys = [ '_hold_qty', 'hold_qty', '_mspt_hold_qty', '_pack_qty', 'variant_qty' ];
+			$meta_keys = [ '_hold_qty', 'hold_qty', '_variant_qty', '_pack_qty' ];
 			foreach ( $meta_keys as $mk ) {
 				$v = $item['data']->get_meta( $mk, true );
-				if ( $v !== '' && (int) $v > 0 ) return (int) $v;
+				if ( $v !== '' && (int) $v > 0 ) {
+					return (int) $v;
+				}
 			}
 		}
-		return 1;
+		return 1; // safe default
 	}
 
 	/**
-	 * Calculate eligible effective quantity (qty × hold_qty) and subtotal (money) for selected categories.
-	 * Free items do not count toward the threshold.
+	 * Calculate effective units and subtotal across the cart:
+	 * effective units for a line = sum_line_hold_qty × cart line quantity.
+	 * Free items never count toward the threshold.
 	 */
 	private function eligible_qty_and_subtotal( $cart, $opts ): array {
 		$qty = 0; $subtotal = 0.0;
@@ -210,12 +234,13 @@ class MSPT_BXGY {
 			if ( ! $product ) continue;
 			if ( ! $this->in_selected_cats( $product, $opts ) ) continue;
 
-			$cart_qty        = (int) $item['quantity'];
-			$hold_qty        = $this->resolve_hold_qty( $item );        // e.g., Qty/Variant column
-			$effective_units = max( 0, $cart_qty * $hold_qty ); // cart_qty * hold_qty
+			$cart_qty          = (int) $item['quantity'];
+			$line_hold_qty_sum = $this->sum_line_hold_qty( $item );
+
+			$effective_units = max( 0, $line_hold_qty_sum * $cart_qty );
 
 			$qty      += $effective_units;
-			$subtotal += (float) $item['line_subtotal']; // money subtotal unchanged
+			$subtotal += (float) $item['line_subtotal']; // pre-discount monetary subtotal
 		}
 		return [ $qty, $subtotal ];
 	}
