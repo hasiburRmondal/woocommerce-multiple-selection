@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.13.7
+ * Version: 2.13.8
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.7' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.8' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -564,6 +564,7 @@ jQuery(function($){
         </tbody>
     </table>
     <button type="button" class="button add_quantity_row"><?php esc_html_e('Add Quantity', 'woocommerce'); ?></button>
+    <button type="button" class="button remove_all_quantity_rows"><?php esc_html_e('Remove All', 'woocommerce'); ?></button>
 
     <p style="margin-top:14px;"><strong><?php esc_html_e('Variant Options', 'woocommerce'); ?></strong></p>
     <div style="display:flex; gap:8px; align-items:center; margin:8px 0 14px;">
@@ -660,6 +661,7 @@ jQuery(function($){
     </table>
 
     <button type="button" class="button add_flavor_row"><?php esc_html_e('Add Variant', 'woocommerce'); ?></button>
+    <button type="button" class="button remove_all_flavor_rows"><?php esc_html_e('Remove All Variant', 'woocommerce'); ?></button>
 
     <input type="hidden" id="custom_quantity_data" name="custom_quantity_data" value="">
     <input type="hidden" id="custom_flavor_data"   name="custom_flavor_data"   value="">
@@ -738,6 +740,24 @@ jQuery(function($){
           .on('click.ms', '.add_quantity_row', () => addQuantityRow())
           .on('click.ms', '.add_flavor_row',   () => addFlavorRow())
           .on('click.ms', '.remove_row', function(){ $(this).closest('tr').remove(); });
+
+        // Remove All Quantity Rows button
+        $panel.on('click.ms', '.remove_all_quantity_rows', function(){
+            if (confirm('<?php echo esc_js(__('Are you sure you want to remove all quantity options?', 'woocommerce')); ?>')) {
+                $panel.find('#quantity-repeater tbody tr').remove();
+                // Optionally, clear the hidden field
+                $panel.find('#custom_quantity_data').val('');
+            }
+        });
+
+        // Remove All Variant Rows button
+        $panel.on('click.ms', '.remove_all_flavor_rows', function(){
+            if (confirm('<?php echo esc_js(__('Are you sure you want to remove all variant options?', 'woocommerce')); ?>')) {
+                $panel.find('#flavor-repeater tbody tr').remove();
+                // Optionally, clear the hidden field
+                $panel.find('#custom_flavor_data').val('');
+            }
+        });
 
         // Bulk QTY Option button
         $panel.on('click.ms', '#bulk-qty-option-btn', function(){
