@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.13.4
+ * Version: 2.13.5
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.4' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.13.5' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -505,6 +505,13 @@ jQuery(function($){
     $cb.on('change', function(){ $wrap.toggle( this.checked ); });
 });
 </script>
+        <!-- Bulk Quantity Option Section -->
+        <div style="display:flex; gap:10px; align-items:center; margin:8px 0 14px;">
+            <label for="bulk_qty_range"><?php esc_html_e('Bulk Range:', 'woocommerce'); ?></label>
+            <input type="number" id="bulk_qty_range" min="1" value="1" style="width:60px;" placeholder="<?php esc_attr_e('e.g. 4', 'woocommerce'); ?>" />
+            <button type="button" id="bulk-qty-option-btn" class="button"><?php esc_html_e('Bulk QTY Option', 'woocommerce'); ?></button>
+        </div>
+
     <p><strong><?php esc_html_e('Quantity Options', 'woocommerce'); ?></strong></p>
     <table id="quantity-repeater" class="widefat">
         <thead>
@@ -715,6 +722,42 @@ jQuery(function($){
           .on('click.ms', '.add_quantity_row', () => addQuantityRow())
           .on('click.ms', '.add_flavor_row',   () => addFlavorRow())
           .on('click.ms', '.remove_row', function(){ $(this).closest('tr').remove(); });
+
+        // Bulk QTY Option button
+        $panel.on('click.ms', '#bulk-qty-option-btn', function(){
+            const rangeInput = $panel.find('#bulk_qty_range');
+            const rangeValue = parseInt(rangeInput.val(), 10);
+            if (isNaN(rangeValue) || rangeValue < 1) {
+                alert('<?php echo esc_js(__('Please enter a valid number greater than 0.', 'woocommerce')); ?>');
+                return;
+            }
+
+            // Get the first row's price (if exists) to use as base for multiplication
+            let basePrice = 0;
+            let baseRegularPrice = '';
+            let baseWeight = '';
+            const firstRow = $panel.find('#quantity-repeater tbody tr:first');
+            if (firstRow.length) {
+                basePrice = parseFloat(firstRow.find('.price').val()) || 0;
+                baseRegularPrice = firstRow.find('.regular_price').val() || '';
+                baseWeight = firstRow.find('.weight').val() || '';
+            }
+
+            // Generate rows
+            for (let i = 1; i <= rangeValue; i++) {
+                const title = `${i}pc`;
+                const pieces = i;
+                const hold_qty = 1;
+                const price = (basePrice * i).toFixed(2); // Multiply base price by row number
+                const regular_price = baseRegularPrice; // Use the first row's regular price
+                const weight = baseWeight; // Use the first row's weight
+
+                addQuantityRow(title, pieces, hold_qty, price, regular_price, weight);
+            }
+
+            // Clear the input field after generating rows
+            rangeInput.val('');
+        });
 
         // save hidden fields on submit
         $('#post').off('submit.ms').on('submit.ms', function(){
