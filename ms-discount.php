@@ -228,7 +228,7 @@ class MSPT_BXGY {
 	}
 
 	private function parse_free_ids( $opts ): array {
-		return array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $opts['free_products'] ?? '' ) ) ) );
+		return array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $opts['free_products'] ?? '' ) ) ) ));
 	}
 	private function pick_free_pid( array $ids ): ?int {
 		foreach ( $ids as $pid ) {
