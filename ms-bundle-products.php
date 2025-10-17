@@ -12,7 +12,7 @@ if ( ! defined( 'MS_BUNDLE_COMBOS_OPTION' ) ) {
 
 /** Register submenu under your plugin menu (change parent slug if needed). */
 add_action( 'admin_menu', function () {
-	$parent_slug = 'ms-multi-selection'; // adjust if your main settings page slug differs
+	$parent_slug = 'wmsp-type'; // adjust if your main settings page slug differs
 	add_submenu_page(
 		$parent_slug,
 		__( 'Bundle Combos', 'woocommerce' ),
