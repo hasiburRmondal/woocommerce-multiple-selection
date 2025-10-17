@@ -576,6 +576,8 @@ jQuery(function($){
         <button type="button" class="button" id="ms-bulk-stock-open" style="margin-left:10px;">
             <?php esc_html_e('Set Bulk Stock', 'woocommerce'); ?>
         </button>
+        <!-- Auto Generate SKU -->
+        <button type="button" class="button regenerate_all_skus"><?php esc_html_e('Regenerate All SKUs', 'woocommerce'); ?></button>
     </div>
 
     <div id="ms-import-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100000; align-items:center; justify-content:center;">
@@ -818,25 +820,39 @@ jQuery(function($){
                 generateUniqueSKU($row, selectedVariant);
             }
         });
-        // Auto-generate SKU when "Import" button is clicked
-        $panel.on('click.ms-ei', '#ms-import-submit', function(){
-            const $sel = $panel.find('#bulk-flavor-select');
-            const selected = $sel.data('select2') ? $sel.select2('data') : [];
-            const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(),10) || 0;
-            // if (!selected.length){ alert('Please select at least one flavor.'); return; }
-            const $tbody = $panel.find('#flavor-repeater tbody');
-            selected.forEach(function(f){
-                let exists = false;
-                $tbody.find('select.flavor').each(function(){ if ($(this).val() === f.id) exists = true; });
-                if (!exists){
-                    const newRow = addFlavorRow(f.id, '', stockQty, false);
-                    generateUniqueSKU(newRow, f.id);
-                }
-            });
-            if ($sel.data('select2')) $sel.val(null).trigger('change');
-            $panel.find('#bulk-flavor-select-stock').val('');
-            initFlavorSortable();
+
+        // Regenerate All SKUs button
+        $panel.on('click.ms', '.regenerate_all_skus', function(){
+            if (confirm('<?php echo esc_js(__('Are you sure you want to regenerate all SKUs?', 'woocommerce')); ?>')) {
+                $panel.find('#flavor-repeater tbody tr').each(function(){
+                    const $row = $(this);
+                    const $skuInput = $row.find('.sku');
+                    const selectedVariant = $row.find('.flavor').val();
+                    if (selectedVariant) {
+                        generateUniqueSKU($row, selectedVariant);
+                    }
+                });
+            }
         });
+        // Auto-generate SKU when "Import" button is clicked
+        // $panel.on('click.ms-ei', '#ms-import-submit', function(){
+        //     const $sel = $panel.find('#bulk-flavor-select');
+        //     const selected = $sel.data('select2') ? $sel.select2('data') : [];
+        //     const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(),10) || 0;
+        //     // if (!selected.length){ alert('Please select at least one flavor.'); return; }
+        //     const $tbody = $panel.find('#flavor-repeater tbody');
+        //     selected.forEach(function(f){
+        //         let exists = false;
+        //         $tbody.find('select.flavor').each(function(){ if ($(this).val() === f.id) exists = true; });
+        //         if (!exists){
+        //             const newRow = addFlavorRow(f.id, '', stockQty, false);
+        //             generateUniqueSKU(newRow, f.id);
+        //         }
+        //     });
+        //     if ($sel.data('select2')) $sel.val(null).trigger('change');
+        //     $panel.find('#bulk-flavor-select-stock').val('');
+        //     initFlavorSortable();
+        // });
 
         // Helper function to generate a random alphanumeric 6-character string
         function getRandomAlphanumeric(length = 6) {
