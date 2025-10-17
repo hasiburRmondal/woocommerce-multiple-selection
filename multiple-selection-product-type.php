@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.14.1
+ * Version: 2.14.2
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.14.1' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.14.2' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -822,18 +822,18 @@ jQuery(function($){
         });
 
         // Regenerate All SKUs button
-        $panel.on('click.ms', '.regenerate_all_skus', function(){
-            if (confirm('<?php echo esc_js(__('Are you sure you want to regenerate all SKUs?', 'woocommerce')); ?>')) {
-                $panel.find('#flavor-repeater tbody tr').each(function(){
-                    const $row = $(this);
-                    const $skuInput = $row.find('.sku');
-                    const selectedVariant = $row.find('.flavor').val();
-                    if (selectedVariant) {
-                        generateUniqueSKU($row, selectedVariant);
-                    }
-                });
-            }
-        });
+        // $panel.on('click.ms', '.regenerate_all_skus', function(){
+        //     if (confirm('<?php echo esc_js(__('Are you sure you want to regenerate all SKUs?', 'woocommerce')); ?>')) {
+        //         $panel.find('#flavor-repeater tbody tr').each(function(){
+        //             const $row = $(this);
+        //             const $skuInput = $row.find('.sku');
+        //             const selectedVariant = $row.find('.flavor').val();
+        //             if (selectedVariant) {
+        //                 generateUniqueSKU($row, selectedVariant);
+        //             }
+        //         });
+        //     }
+        // });
         // Auto-generate SKU when "Import" button is clicked
         // $panel.on('click.ms-ei', '#ms-import-submit', function(){
         //     const $sel = $panel.find('#bulk-flavor-select');
@@ -866,10 +866,10 @@ jQuery(function($){
 
         // Helper function to generate and set a unique SKU
         function generateUniqueSKU($row, selectedVariant) {
-            const skuBase = selectedVariant.replace(/\s+/g, '-').toLowerCase();
+            const skuBase = selectedVariant.replace(/\s+/g, '').toLowerCase();
             const randomString = getRandomAlphanumeric(6);
             const timestamp = Date.now();
-            const uniqueSKU = `${skuBase}-${timestamp}${randomString}`;
+            const uniqueSKU = `${skuBase}${timestamp}${randomString}`;
             $row.find('.sku').val(uniqueSKU);
         }
 
