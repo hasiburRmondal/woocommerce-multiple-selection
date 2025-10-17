@@ -823,7 +823,7 @@ jQuery(function($){
             const $sel = $panel.find('#bulk-flavor-select');
             const selected = $sel.data('select2') ? $sel.select2('data') : [];
             const stockQty = parseInt($panel.find('#bulk-flavor-select-stock').val(),10) || 0;
-            if (!selected.length){ alert('Please select at least one flavor.'); return; }
+            // if (!selected.length){ alert('Please select at least one flavor.'); return; }
             const $tbody = $panel.find('#flavor-repeater tbody');
             selected.forEach(function(f){
                 let exists = false;
