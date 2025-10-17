@@ -1,6 +1,7 @@
 <?php
 /** =====================================================================
  *  Bundle Combos (Admin + Frontend) — Select2, PDP cards, and PRICE ENFORCE
+ *  + Humanized flavor labels (no slug text in dropdown)
  * ===================================================================== */
 if ( ! defined('ABSPATH') ) exit;
 
@@ -61,6 +62,18 @@ function msb_build_name_map_from_saved() : array {
 		$map[$pid] = get_the_title($pid) ? (get_the_title($pid) . ' (#' . $pid . ')') : ('#' . $pid);
 	}
 	return $map;
+}
+
+/** Humanize a flavor slug into a nice label (fallback if no explicit name is stored) */
+function msb_humanize_flavor( $slug ) : string {
+	$label = trim( (string) $slug );
+	if ( $label === '' ) return '';
+	$label = str_replace( ['-', '_'], ' ', $label );     // replace separators
+	$label = preg_replace( '/\s+/', ' ', $label );       // collapse spaces
+	$label = ucwords( $label );                          // Title Case
+	// keep common units lowercase
+	$label = str_replace( [' Mg', ' Ml', ' Oz'], [' mg', ' ml', ' oz'], $label );
+	return $label;
 }
 
 /* ---------------------- Admin Page ---------------------- */
@@ -227,28 +240,6 @@ add_action('wp_ajax_msb_search_products', function () {
 /* ====================================================================
  *  PDP: Tab on Product 1 + Bundle Cards
  * ==================================================================== */
-// add_filter('woocommerce_product_tabs', function($tabs){
-// 	if ( ! is_product() ) return $tabs;
-// 	global $product; if ( ! $product ) return $tabs;
-
-// 	$pid  = (int) $product->get_id();
-// 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
-// 	$show = false;
-// 	if (is_array($rows)) {
-// 		foreach ($rows as $r) {
-// 			if (!empty($r['active']) && (int)($r['p1'] ?? 0) === $pid) { $show = true; break; }
-// 		}
-// 	}
-// 	if (! $show) return $tabs;
-
-// 	$tabs['msb_bundles'] = [
-// 		'title'    => __('Bundle Combos','woocommerce'),
-// 		'priority' => 25,
-// 		'callback' => 'msb_render_bundle_tab',
-// 	];
-// 	return $tabs;
-// });
-
 add_action('woocommerce_after_single_product_summary', 'msb_render_bundle_tab');
 function msb_render_bundle_tab() {
 	global $product; if ( ! $product ) return;
@@ -256,7 +247,7 @@ function msb_render_bundle_tab() {
 	$current = (int) $product->get_id();
 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []); if ( ! is_array($rows) ) $rows = [];
 	$active_rows = array_values(array_filter($rows, fn($r)=>!empty($r['active']) && (int)($r['p1'] ?? 0) === $current));
-	if (empty($active_rows)) { echo '<p>'.esc_html__('No active bundles.','woocommerce').'</p>'; return; }
+	if (empty($active_rows)) { return; }
 
 	$nonce = wp_create_nonce('msb_bundle_add_nonce'); ?>
 	<style>
@@ -271,7 +262,7 @@ function msb_render_bundle_tab() {
 		.msb-flavors .msb-flavor-block { margin:6px 0; }
 		.msb-actions { margin-top:10px; }
 	</style>
-
+	<div style="clear:both;"></div>
 	<div class="msb-bundles">
 	<?php foreach ($active_rows as $i => $r):
 		$pids  = array_filter([(int)$r['p1'], (int)$r['p2'], (int)$r['p3']]);
@@ -306,7 +297,6 @@ function msb_render_bundle_tab() {
 						<div class="msb-image"><?php echo $p->get_image('woocommerce_thumbnail'); ?></div>
 						<h4 class="msb-title"><?php echo esc_html($title); ?></h4>
 						<div class="msb-price"><?php echo wp_kses_post($p->get_price_html()); ?></div>
-						<!-- <small class="msb-id">#<?php //echo (int)$pid; ?></small> -->
 
 						<?php if ( isset($ms_specs[$pid]) ):
 							$spec = $ms_specs[$pid];
@@ -316,12 +306,22 @@ function msb_render_bundle_tab() {
 								<div class="msb-flavor-block">
 									<label><strong><?php echo esc_html($label_base); ?> 1</strong></label>
 									<select class="msb-flavor-select">
-										<?php foreach ($spec['flavors'] as $f) {
-											$slug = $f['flavor'] ?? ''; if (! $slug) continue;
+										<?php
+										foreach ($spec['flavors'] as $f) {
+											$slug = $f['flavor'] ?? '';
+											if (! $slug) continue;
+
+											// Prefer an explicit label if present in your meta; otherwise humanize the slug
+											$label =
+												($f['label'] ?? $f['name'] ?? $f['title'] ?? $f['variant_title'] ?? msb_humanize_flavor($slug));
+
 											$stock = (int)($f['stock'] ?? 0);
 											$bbo   = (string)($f['buy_back_order'] ?? 'no') === 'yes';
-											if ($stock > 0 || $bbo) echo '<option value="'.esc_attr($slug).'">'.esc_html($slug).'</option>';
-										} ?>
+											if ($stock > 0 || $bbo) {
+												echo '<option value="'.esc_attr($slug).'">'.esc_html($label).'</option>';
+											}
+										}
+										?>
 									</select>
 								</div>
 							</div>
@@ -340,7 +340,7 @@ function msb_render_bundle_tab() {
 		</div>
 	<?php endforeach; ?>
 	</div>
-
+	<div style="clear:both;"></div>
 	<script>
 	(function($){
 		'use strict';
