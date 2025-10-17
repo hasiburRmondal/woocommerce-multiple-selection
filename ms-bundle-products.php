@@ -1,6 +1,6 @@
 <?php
 /** =====================================================================
- *  Admin: Bundle Combos (Select2) + Frontend Tab & Add-to-Cart
+ *  Bundle Combos (Admin + Frontend) — single file, Select2-ready
  *  ===================================================================== */
 if ( ! defined('ABSPATH') ) exit;
 
@@ -9,10 +9,10 @@ if ( ! defined('MS_BUNDLE_COMBOS_OPTION') ) {
 }
 
 /** -------------------------
- * Admin Submenu + Page (inline assets)
+ * Admin Submenu
  * -------------------------- */
 add_action('admin_menu', function () {
-	$parent_slug = 'ms-multi-selection'; // adjust if your plugin’s main page is different
+	$parent_slug = 'wmsp-type'; // adjust if your main plugin page differs
 	add_submenu_page(
 		$parent_slug,
 		__('Bundle Combos','woocommerce'),
@@ -23,6 +23,17 @@ add_action('admin_menu', function () {
 	);
 });
 
+/** Enqueue Woo’s Select2 on our bundles page */
+add_action('admin_enqueue_scripts', function ($hook) {
+	if ( isset($_GET['page']) && $_GET['page'] === 'ms-bundles' ) {
+		// WooCommerce registers these
+		wp_enqueue_script('selectWoo');
+		wp_enqueue_style('select2');
+		wp_enqueue_style('woocommerce_admin_styles');
+	}
+});
+
+/** Helpers */
 function msb_get_saved_rows_for_js() : array {
 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
 	if ( ! is_array($rows) ) $rows = [];
@@ -38,15 +49,18 @@ function msb_get_saved_rows_for_js() : array {
 	return $out;
 }
 
+/** -------------------------
+ * Admin Page (inline assets) + Save
+ * -------------------------- */
 function msb_render_bundles_page() {
 	if ( ! current_user_can('manage_woocommerce') ) {
-		wp_die(esc_html__('You do not have permission to view this page.', 'woocommerce'));
+		wp_die( esc_html__('You do not have permission to view this page.','woocommerce') );
 	}
 
 	// Save
 	if ( isset($_POST['ms_bundles_save']) ) {
 		check_admin_referer('ms_bundles_save_action','ms_bundles_save_nonce');
-		$rows = isset($_POST['ms_rows']) ? (array) wp_unslash($_POST['ms_rows']) : [];
+		$rows  = isset($_POST['ms_rows']) ? (array) wp_unslash($_POST['ms_rows']) : [];
 		$clean = [];
 		foreach ($rows as $r) {
 			$p1 = isset($r['product_1']) ? absint($r['product_1']) : 0;
@@ -56,7 +70,8 @@ function msb_render_bundles_page() {
 			$clean[] = ['p1'=>$p1,'p2'=>$p2,'p3'=>$p3,'active'=>$active];
 		}
 		update_option(MS_BUNDLE_COMBOS_OPTION, $clean, false);
-		echo '<div class="notice notice-success is-dismissible"><p>'.esc_html__('Bundle combos saved.','woocommerce').'</p></div>';
+		echo '<div class="notice notice-success is-dismissible"><p>' .
+		     esc_html__('Bundle combos saved.','woocommerce') . '</p></div>';
 	}
 
 	$nonce    = wp_create_nonce('ms_bundles_nonce');
@@ -133,9 +148,19 @@ function msb_render_bundles_page() {
 			`;
 		}
 
+		// Safe init: prefer selectWoo; fallback to select2; else no-op
 		function initSelect2($sel){
-			// Woo uses selectWoo (Select2)
-			$sel.selectWoo({
+			var plugin = null;
+			if (typeof jQuery.fn.selectWoo === 'function') {
+				plugin = 'selectWoo';
+			} else if (typeof jQuery.fn.select2 === 'function') {
+				plugin = 'select2';
+			}
+			if (!plugin) {
+				console.warn('selectWoo/select2 not found. Rendering as plain <select>.');
+				return;
+			}
+			$sel[plugin]({
 				placeholder: '<?php echo esc_js(__('Search products…','woocommerce')); ?>',
 				allowClear: true,
 				minimumInputLength: 1,
@@ -144,20 +169,20 @@ function msb_render_bundles_page() {
 					type: 'POST',
 					dataType: 'json',
 					delay: 200,
-					data: (params) => ({
-						action: 'msb_search_products',
-						nonce:  nonce,
-						q:      params.term || ''
-					}),
-					processResults: function(resp){
-						if (!resp || !resp.success) return {results:[]};
-						const items = resp.data?.items || [];
+					data: function(params){
 						return {
-							results: items.map(i => ({id:i.id, text:i.text}))
+							action: 'msb_search_products',
+							nonce:  nonce,
+							q:      params.term || ''
 						};
+					},
+					processResults: function(resp){
+						if (!resp || !resp.success) return { results: [] };
+						var items = (resp.data && resp.data.items) ? resp.data.items : [];
+						return { results: items.map(function(i){ return { id:i.id, text:i.text }; }) };
 					}
 				},
-				escapeMarkup: function(m) { return m; }
+				escapeMarkup: function(m){ return m; }
 			});
 		}
 
@@ -179,7 +204,7 @@ function msb_render_bundles_page() {
 
 		// Boot
 		if (Array.isArray(saved) && saved.length) {
-			saved.forEach(r => addRow(r));
+			saved.forEach(function(r){ addRow(r); });
 		} else {
 			addRow(null);
 		}
@@ -242,13 +267,12 @@ add_action('wp_ajax_msb_search_products', function () {
 /** Add a “Bundle Combos” tab on Product 1 (first product of each active row). */
 add_filter('woocommerce_product_tabs', function($tabs){
 	if ( ! is_product() ) return $tabs;
-
 	global $product;
 	if ( ! $product ) return $tabs;
 
-	$pid = (int) $product->get_id();
+	$pid  = (int) $product->get_id();
 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
-	$has = false;
+	$has  = false;
 	if (is_array($rows)) {
 		foreach ($rows as $r) {
 			if ( ! empty($r['active']) && (int)($r['p1'] ?? 0) === $pid ) {
@@ -269,6 +293,7 @@ add_filter('woocommerce_product_tabs', function($tabs){
 function msb_render_bundle_tab() {
 	global $product;
 	if ( ! $product ) return;
+
 	$current = (int) $product->get_id();
 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
 	if ( ! is_array($rows) ) $rows = [];
@@ -283,8 +308,6 @@ function msb_render_bundle_tab() {
 	}
 
 	$nonce = wp_create_nonce('msb_bundle_add_nonce');
-
-	// Inline CSS (frontend)
 	?>
 	<style>
 		.msb-bundles { border:1px solid #eee; padding:12px; border-radius:8px; }
@@ -305,24 +328,22 @@ function msb_render_bundle_tab() {
 			$prods = array_filter($prods);
 			if (! $prods) continue;
 
-			// Build MS (multiple_selection) info for each product
+			// Gather MS (multiple_selection) specifics
 			$ms_specs = [];
 			foreach ($prods as $p) {
 				if ( $p && $p->is_type('multiple_selection') ) {
 					$pid = $p->get_id();
-					$quantities = get_post_meta($pid, '_custom_quantity_data', true);
-					$flavors    = get_post_meta($pid, '_custom_flavor_data', true);
-					$quantities = is_array($quantities) ? array_values($quantities) : [];
-					$flavors    = is_array($flavors) ? array_values($flavors) : [];
-					$first_qty_key = '';
-					if (!empty($quantities)) {
-						// The stored structure usually keyed; we need the first key
-						$keys = array_keys(get_post_meta($pid, '_custom_quantity_data', true) ?: []);
+					$quantities_raw = get_post_meta($pid, '_custom_quantity_data', true);
+					$flavors        = get_post_meta($pid, '_custom_flavor_data', true);
+					$flavors        = is_array($flavors) ? array_values($flavors) : [];
+					$first_qty_key  = '';
+					if ( is_array($quantities_raw) && ! empty($quantities_raw) ) {
+						$keys = array_keys($quantities_raw);
 						$first_qty_key = $keys ? (string) $keys[0] : '0';
 					}
 					$ms_specs[$pid] = [
-						'qty_key' => $first_qty_key,
-						'flavors' => $flavors, // each item has ['flavor'=>slug, 'stock'=>..., 'buy_back_order'=>...]
+						'qty_key' => $first_qty_key, // “Quantity Options” -> first row enforced
+						'flavors' => $flavors,
 					];
 				}
 			}
@@ -331,28 +352,23 @@ function msb_render_bundle_tab() {
 			<div class="msb-products">
 				<?php foreach ($prods as $p): 
 					$pid  = $p->get_id();
-					$price_html = $p->get_price_html();
 					$title = $p->get_name();
 				?>
 				<div class="msb-card" data-product-id="<?php echo esc_attr($pid); ?>" data-is-ms="<?php echo $p->is_type('multiple_selection') ? '1':'0'; ?>">
 					<h4><?php echo esc_html($title); ?></h4>
-					<div><?php echo wp_kses_post($price_html); ?></div>
+					<div><?php echo wp_kses_post($p->get_price_html()); ?></div>
 					<small>#<?php echo (int)$pid; ?></small>
 
-					<?php if ( isset($ms_specs[$pid]) ): 
+					<?php if ( isset($ms_specs[$pid]) ):
 						$spec = $ms_specs[$pid];
-						// Render basic flavor selects (use your base label)
 						$label_base = function_exists('ms_get_flavor_label_base') ? ms_get_flavor_label_base($pid) : __('Flavor','woocommerce');
 						$label_base = rtrim($label_base, ':');
-
-						// Limit to up to 10 dropdowns like product page does, but keep it simple: show 1 row (required), allow adding more via + button if needed.
 					?>
 					<div class="msb-flavors" data-qty-key="<?php echo esc_attr($spec['qty_key']); ?>">
 						<div class="msb-flavor-block">
 							<label><strong><?php echo esc_html($label_base); ?> 1</strong></label>
 							<select class="msb-flavor-select">
 								<?php
-								// Build choices: only in-stock OR buy_back_order
 								foreach ($spec['flavors'] as $f) {
 									$slug = $f['flavor'] ?? '';
 									if (! $slug) continue;
@@ -387,25 +403,25 @@ function msb_render_bundle_tab() {
 		'use strict';
 
 		function collectBundle($row) {
-			const pidList = String($row.find('.msb-add-to-cart').data('pids')||'').split(',').map(s=>parseInt(s,10)).filter(Boolean);
 			const items = [];
 			$row.find('.msb-card').each(function(){
 				const $c = $(this);
 				const pid = parseInt($c.data('product-id'),10);
 				if (!pid) return;
 				const isMS = String($c.data('is-ms')) === '1';
+
 				if (!isMS) {
 					items.push({ product_id: pid, qty: 1 });
 					return;
 				}
-				// Multiple Selection: first qty row enforced + collect flavors (at least one)
+				// Multiple Selection: use first qty key + chosen flavors
 				const qtyKey = String($c.find('.msb-flavors').data('qty-key')||'');
 				const flavors = [];
 				$c.find('.msb-flavor-select').each(function(){
 					const v = $(this).val();
 					if (v) flavors.push(v);
 				});
-				if (!flavors.length) return; // skip if nothing chosen
+				if (!flavors.length) return;
 
 				items.push({
 					product_id: pid,
@@ -430,7 +446,6 @@ function msb_render_bundle_tab() {
 				items:  JSON.stringify(items || [])
 			}).done(function(resp){
 				if (resp && resp.success) {
-					// Redirect to cart or refresh
 					window.location = resp.data?.redirect || '<?php echo esc_js( wc_get_cart_url() ); ?>';
 				} else {
 					alert((resp && resp.data) ? resp.data : '<?php echo esc_js(__('Could not add bundle to cart.','woocommerce')); ?>');
@@ -446,7 +461,9 @@ function msb_render_bundle_tab() {
 	<?php
 }
 
-/** AJAX: add bundle (multiple products) to cart. Works for guests too. */
+/** -------------------------
+ * Frontend AJAX: Add bundle to cart
+ * -------------------------- */
 add_action('wp_ajax_msb_add_bundle_to_cart', 'msb_add_bundle_to_cart');
 add_action('wp_ajax_nopriv_msb_add_bundle_to_cart', 'msb_add_bundle_to_cart');
 function msb_add_bundle_to_cart() {
@@ -469,7 +486,7 @@ function msb_add_bundle_to_cart() {
 		$qty = max(1, absint($it['qty'] ?? 1));
 		$args = [];
 
-		// Pass through Multiple Selection payload if provided
+		// Pass Multiple Selection payload if provided
 		if ( ! empty($it['custom_selection_data']) && is_array($it['custom_selection_data']) ) {
 			$args['custom_selection_data'] = [
 				'key'     => (string) ($it['custom_selection_data']['key'] ?? ''),
@@ -477,7 +494,6 @@ function msb_add_bundle_to_cart() {
 			];
 		}
 
-		// Add each item (no variations in this minimal version)
 		WC()->cart->add_to_cart($pid, $qty, 0, [], $args);
 	}
 
