@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.14.2
+ * Version: 2.14.3
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.14.2' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.14.3' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -866,7 +866,8 @@ jQuery(function($){
 
         // Helper function to generate and set a unique SKU
         function generateUniqueSKU($row, selectedVariant) {
-            const skuBase = selectedVariant.replace(/\s+/g, '').toLowerCase();
+            // const skuBase = selectedVariant.replace(/\s+/g, '').toLowerCase();
+            const skuBase = selectedVariant.replace(/[^a-z0-9]/g, '').toLowerCase();
             const randomString = getRandomAlphanumeric(6);
             const timestamp = Date.now();
             const uniqueSKU = `${skuBase}${timestamp}${randomString}`;
