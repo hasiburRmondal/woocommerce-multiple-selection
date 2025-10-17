@@ -227,28 +227,29 @@ add_action('wp_ajax_msb_search_products', function () {
 /* ====================================================================
  *  PDP: Tab on Product 1 + Bundle Cards
  * ==================================================================== */
-add_filter('woocommerce_product_tabs', function($tabs){
-	if ( ! is_product() ) return $tabs;
-	global $product; if ( ! $product ) return $tabs;
+// add_filter('woocommerce_product_tabs', function($tabs){
+// 	if ( ! is_product() ) return $tabs;
+// 	global $product; if ( ! $product ) return $tabs;
 
-	$pid  = (int) $product->get_id();
-	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
-	$show = false;
-	if (is_array($rows)) {
-		foreach ($rows as $r) {
-			if (!empty($r['active']) && (int)($r['p1'] ?? 0) === $pid) { $show = true; break; }
-		}
-	}
-	if (! $show) return $tabs;
+// 	$pid  = (int) $product->get_id();
+// 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
+// 	$show = false;
+// 	if (is_array($rows)) {
+// 		foreach ($rows as $r) {
+// 			if (!empty($r['active']) && (int)($r['p1'] ?? 0) === $pid) { $show = true; break; }
+// 		}
+// 	}
+// 	if (! $show) return $tabs;
 
-	$tabs['msb_bundles'] = [
-		'title'    => __('Bundle Combos','woocommerce'),
-		'priority' => 25,
-		'callback' => 'msb_render_bundle_tab',
-	];
-	return $tabs;
-});
+// 	$tabs['msb_bundles'] = [
+// 		'title'    => __('Bundle Combos','woocommerce'),
+// 		'priority' => 25,
+// 		'callback' => 'msb_render_bundle_tab',
+// 	];
+// 	return $tabs;
+// });
 
+add_action('woocommerce_after_single_product_summary', 'msb_render_bundle_tab');
 function msb_render_bundle_tab() {
 	global $product; if ( ! $product ) return;
 
@@ -305,7 +306,7 @@ function msb_render_bundle_tab() {
 						<div class="msb-image"><?php echo $p->get_image('woocommerce_thumbnail'); ?></div>
 						<h4 class="msb-title"><?php echo esc_html($title); ?></h4>
 						<div class="msb-price"><?php echo wp_kses_post($p->get_price_html()); ?></div>
-						<small class="msb-id">#<?php echo (int)$pid; ?></small>
+						<!-- <small class="msb-id">#<?php //echo (int)$pid; ?></small> -->
 
 						<?php if ( isset($ms_specs[$pid]) ):
 							$spec = $ms_specs[$pid];
