@@ -1,6 +1,6 @@
 <?php
 /** =====================================================================
- *  Bundle Combos (Admin + Frontend) — single file, Select2-ready
+ *  Bundle Combos (Admin + Frontend) — names shown, images on PDP, price fix
  *  ===================================================================== */
 if ( ! defined('ABSPATH') ) exit;
 
@@ -34,9 +34,13 @@ add_action('admin_enqueue_scripts', function ($hook) {
 });
 
 /** Helpers */
-function msb_get_saved_rows_for_js() : array {
+function msb_get_saved_rows() : array {
 	$rows = get_option(MS_BUNDLE_COMBOS_OPTION, []);
-	if ( ! is_array($rows) ) $rows = [];
+	return is_array($rows) ? $rows : [];
+}
+
+function msb_get_saved_rows_for_js() : array {
+	$rows = msb_get_saved_rows();
 	$out = [];
 	foreach ($rows as $r) {
 		$out[] = [
@@ -47,6 +51,24 @@ function msb_get_saved_rows_for_js() : array {
 		];
 	}
 	return $out;
+}
+
+/** Build a map of { id: "Title (#id)" } for any IDs present in saved rows, so the admin table shows names on load. */
+function msb_build_name_map_from_saved() : array {
+	$rows = msb_get_saved_rows_for_js();
+	$ids  = [];
+	foreach ($rows as $r) {
+		if (!empty($r['product_1'])) $ids[] = (int) $r['product_1'];
+		if (!empty($r['product_2'])) $ids[] = (int) $r['product_2'];
+		if (!empty($r['product_3'])) $ids[] = (int) $r['product_3'];
+	}
+	$ids = array_values(array_unique(array_filter($ids)));
+	$map = [];
+	foreach ($ids as $pid) {
+		$title = get_the_title($pid);
+		$map[$pid] = $title ? ($title . ' (#' . $pid . ')') : ('#' . $pid);
+	}
+	return $map;
 }
 
 /** -------------------------
@@ -74,9 +96,10 @@ function msb_render_bundles_page() {
 		     esc_html__('Bundle combos saved.','woocommerce') . '</p></div>';
 	}
 
-	$nonce    = wp_create_nonce('ms_bundles_nonce');
-	$ajax_url = admin_url('admin-ajax.php');
-	$saved    = msb_get_saved_rows_for_js();
+	$nonce     = wp_create_nonce('ms_bundles_nonce');
+	$ajax_url  = admin_url('admin-ajax.php');
+	$saved     = msb_get_saved_rows_for_js();
+	$name_map  = msb_build_name_map_from_saved();
 	?>
 	<div class="wrap">
 		<h1><?php echo esc_html__('Bundle Combos','woocommerce'); ?></h1>
@@ -121,12 +144,17 @@ function msb_render_bundles_page() {
 		const ajaxUrl = <?php echo wp_json_encode($ajax_url); ?>;
 		const nonce   = <?php echo wp_json_encode($nonce); ?>;
 		const saved   = <?php echo wp_json_encode($saved); ?>;
+		const NAME_MAP = <?php echo wp_json_encode($name_map); ?>; // {id: "Title (#id)"}
+
+		// cache that grows as we search
+		const MSB_PRODUCT_NAMES = Object.assign({}, NAME_MAP);
 
 		function productSelect(name, idx, pre) {
 			const preVal = pre && Number(pre) ? Number(pre) : '';
+			const preLabel = preVal ? (MSB_PRODUCT_NAMES[preVal] || '(#'+preVal+')') : '';
 			return `
 				<select class="msb-product" data-role="product" name="ms_rows[${idx}][${name}]">
-					${preVal ? `<option value="${preVal}" selected>(#${preVal})</option>` : ''}
+					${preVal ? `<option value="${preVal}" selected>${preLabel}</option>` : ''}
 				</select>
 			`;
 		}
@@ -179,6 +207,8 @@ function msb_render_bundles_page() {
 					processResults: function(resp){
 						if (!resp || !resp.success) return { results: [] };
 						var items = (resp.data && resp.data.items) ? resp.data.items : [];
+						// cache the display text so saved rows show names later
+						items.forEach(function(i){ MSB_PRODUCT_NAMES[i.id] = i.text; });
 						return { results: items.map(function(i){ return { id:i.id, text:i.text }; }) };
 					}
 				},
@@ -232,7 +262,7 @@ function msb_render_bundles_page() {
 }
 
 /** -------------------------
- * Admin AJAX: Select2 product search (published only)
+ * Admin AJAX: Select2 product search (published only, returns names)
  * -------------------------- */
 add_action('wp_ajax_msb_search_products', function () {
 	check_ajax_referer('ms_bundles_nonce','nonce');
@@ -314,11 +344,12 @@ function msb_render_bundle_tab() {
 		.msb-row { padding:10px; border-bottom:1px solid #eee; }
 		.msb-row:last-child { border-bottom:none; }
 		.msb-products { display:flex; gap:12px; flex-wrap:wrap; }
-		.msb-card { border:1px solid #ddd; padding:8px; border-radius:6px; min-width:220px; flex:1; }
-		.msb-card h4 { margin:0 0 6px; font-size:14px; }
-		.msb-card small { color:#666; display:block; margin-top:4px; }
-		.msb-actions { margin-top:10px; }
+		.msb-card { border:1px solid #ddd; padding:12px; border-radius:6px; min-width:220px; flex:1; text-align:center; background:#fff; }
+		.msb-card .msb-image img { width:auto; height:100px; object-fit:contain; margin-bottom:8px; }
+		.msb-card .msb-title { font-weight:600; margin-bottom:4px; font-size:15px; }
+		.msb-card .msb-price { color:#111; font-weight:500; margin-bottom:8px; }
 		.msb-flavors .msb-flavor-block { margin:6px 0; }
+		.msb-actions { margin-top:10px; }
 	</style>
 
 	<div class="msb-bundles">
@@ -351,13 +382,14 @@ function msb_render_bundle_tab() {
 		<div class="msb-row" data-row="<?php echo esc_attr($i); ?>">
 			<div class="msb-products">
 				<?php foreach ($prods as $p): 
-					$pid  = $p->get_id();
+					$pid   = $p->get_id();
 					$title = $p->get_name();
 				?>
 				<div class="msb-card" data-product-id="<?php echo esc_attr($pid); ?>" data-is-ms="<?php echo $p->is_type('multiple_selection') ? '1':'0'; ?>">
-					<h4><?php echo esc_html($title); ?></h4>
-					<div><?php echo wp_kses_post($p->get_price_html()); ?></div>
-					<small>#<?php echo (int)$pid; ?></small>
+					<div class="msb-image"><?php echo $p->get_image('woocommerce_thumbnail'); ?></div>
+					<h4 class="msb-title"><?php echo esc_html($title); ?></h4>
+					<div class="msb-price"><?php echo wp_kses_post($p->get_price_html()); ?></div>
+					<small class="msb-id">#<?php echo (int)$pid; ?></small>
 
 					<?php if ( isset($ms_specs[$pid]) ):
 						$spec = $ms_specs[$pid];
@@ -499,3 +531,58 @@ function msb_add_bundle_to_cart() {
 
 	wp_send_json_success(['redirect' => wc_get_cart_url()]);
 }
+
+/** ---------------------------------------------------------------------
+ * CART PRICE FALLBACK (fix $0.00)
+ *
+ * If for any reason Woo hasn't set the price:
+ * - Normal products → use product price.
+ * - Multiple Selection products → read the first Quantity row enforced in the tab
+ *   (the qty_key we sent) and set that row's price (and weight) as fallback.
+ * --------------------------------------------------------------------- */
+add_action('woocommerce_before_calculate_totals', function($cart){
+	if ( is_admin() && ! defined('DOING_AJAX') ) return;
+	if ( ! $cart || ! method_exists($cart, 'get_cart') ) return;
+
+	foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
+		if ( empty($cart_item['data']) || ! is_object($cart_item['data']) ) continue;
+		/** @var WC_Product $prod */
+		$prod = $cart_item['data'];
+		$pid  = $prod->get_id();
+		$price_now = (float) $prod->get_price('edit');
+
+		// If price is already set (>0), leave it.
+		if ( $price_now > 0 ) continue;
+
+		// If Multiple Selection and we have our payload, compute fallback from meta
+		$csd = $cart_item['custom_selection_data'] ?? null;
+		if ( $prod->is_type('multiple_selection') && is_array($csd) ) {
+			$qty_key = (string) ($csd['key'] ?? '');
+			if ( $qty_key !== '' ) {
+				$quantities = get_post_meta($pid, '_custom_quantity_data', true);
+				if ( is_array($quantities) && isset($quantities[$qty_key]) ) {
+					$row = $quantities[$qty_key];
+					$row_price  = isset($row['price']) ? (float) $row['price'] : 0.0;
+					$row_weight = isset($row['weight']) ? (float) $row['weight'] : 0.0;
+
+					if ( $row_price > 0 ) {
+						$prod->set_price( $row_price );
+					}
+					if ( $row_weight > 0 ) {
+						$prod->set_weight( $row_weight );
+					}
+					continue;
+				}
+			}
+		}
+
+		// Generic fallback: use the product's stored price
+		$original = wc_get_product( $pid );
+		if ( $original ) {
+			$prod->set_price( $original->get_price('edit') );
+			if ( $original->get_weight('edit') ) {
+				$prod->set_weight( $original->get_weight('edit') );
+			}
+		}
+	}
+}, 50);
