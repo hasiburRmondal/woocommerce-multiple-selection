@@ -576,6 +576,13 @@ jQuery(function($){
         <button type="button" class="button" id="ms-bulk-stock-open" style="margin-left:10px;">
             <?php esc_html_e('Set Bulk Stock', 'woocommerce'); ?>
         </button>
+
+        <!-- NEW: Bulk Variant Cost setter -->
+        <button type="button" class="button" id="ms-bulk-cost-open" style="margin-left:10px;">
+        <?php esc_html_e('Set Bulk Cost', 'woocommerce'); ?>
+        </button>
+
+
         <!-- Auto Generate SKU -->
         <button type="button" class="button regenerate_all_skus"><?php esc_html_e('Regenerate All SKUs', 'woocommerce'); ?></button>
     </div>
@@ -611,6 +618,23 @@ jQuery(function($){
         </div>
     </div>
 
+    <!-- Bulk Cost Price Model -->
+    <div id="ms-bulk-cost-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.3); z-index:100000; align-items:center; justify-content:center;">
+    <div style="background:#fff; width:480px; max-width:95vw; padding:18px; border-radius:10px; position:relative;">
+        <button type="button" id="ms-bulk-cost-close" class="button" style="position:absolute; right:10px; top:10px;">×</button>
+        <h3 style="margin:0 0 10px;"><?php esc_html_e('Set Bulk Cost for All Flavors', 'woocommerce'); ?></h3>
+        <div style="display:flex; gap:10px; align-items:center; margin-top:6px;">
+        <label for="ms-bulk-cost-input" style="min-width:110px;"><?php esc_html_e('Cost Price', 'woocommerce'); ?></label>
+        <input type="number" id="ms-bulk-cost-input" step="any" style="width:160px;" placeholder="<?php esc_attr_e('e.g. 2.50', 'woocommerce'); ?>">
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:16px;">
+        <button type="button" class="button" id="ms-bulk-cost-cancel"><?php esc_html_e('Cancel', 'woocommerce'); ?></button>
+        <button type="button" class="button button-primary" id="ms-bulk-cost-apply"><?php esc_html_e('Apply to All', 'woocommerce'); ?></button>
+        </div>
+    </div>
+    </div>
+
+
     <p class="form-field show_if_multiple_selection">
         <label for="split_flavor_mode">
             <input type="checkbox" name="split_flavor_mode" id="split_flavor_mode" value="yes" <?php checked(get_post_meta($product_id, '_split_flavor_enabled', true), 'yes'); ?> />
@@ -636,6 +660,7 @@ jQuery(function($){
                 <th><?php esc_html_e('Variant', 'woocommerce'); ?></th>
                 <th><?php esc_html_e('SKU', 'woocommerce'); ?></th>
                 <th><?php esc_html_e('Stock Qty', 'woocommerce'); ?></th>
+                <th><?php esc_html_e('Cost Price', 'woocommerce'); ?></th>
                 <th><input type="checkbox" id="buy_back_order_all" /> <?php esc_html_e('Buy Back', 'woocommerce'); ?></th>
                 <th><?php esc_html_e('Action', 'woocommerce'); ?></th>
             </tr>
@@ -655,6 +680,7 @@ jQuery(function($){
                     </td>
                     <td><input type="text" class="sku"   value="<?php echo esc_attr($flavor['sku'] ?? ''); ?>" /></td>
                     <td><input type="number" class="stock" value="<?php echo esc_attr($flavor['stock'] ?? ''); ?>" /></td>
+                    <td><input type="number" step="any" class="variant_cost_price" value="<?php echo esc_attr($flavor['variant_cost_price'] ?? ''); ?>" /></td>
                     <td><input type="checkbox" class="buy_back_order" <?php checked(($flavor['buy_back_order'] ?? 'no') === 'yes'); ?> /></td>
                     <td><button type="button" class="button remove_row"><?php esc_html_e('Remove', 'woocommerce'); ?></button></td>
                 </tr>
@@ -706,7 +732,7 @@ jQuery(function($){
     }
 
 
-          function addFlavorRow(flavor='', sku='', stock='', buyBack=false){
+          function addFlavorRow(flavor='', sku='', stock='', buyBack=false, variant_cost=''){
             const opts = <?php echo wp_json_encode($flavor_options); ?>;
             let optionsHtml = '';
             opts.forEach(o => { optionsHtml += `<option value="${o.value}" ${flavor===o.value?'selected':''}>${o.name}</option>`; });
@@ -720,6 +746,7 @@ jQuery(function($){
               <td><select class="flavor">${optionsHtml}</select></td>
               <td><input type="text" class="sku" value="${sku}" /></td>
               <td><input type="number" class="stock" value="${stock}" /></td>
+              <td><input type="number" step="any" class="variant_cost_price" value="${variant_cost}" /></td>
               <td><input type="checkbox" class="buy_back_order" ${checked?'checked':''} /></td>
               <td><button type="button" class="button remove_row"><?php echo esc_js( __( 'Remove', 'woocommerce' ) ); ?></button></td>
             </tr>`;
@@ -898,6 +925,7 @@ jQuery(function($){
                 flavor: $(this).find('.flavor').val(),
                 sku: $(this).find('.sku').val(),
                 stock: $(this).find('.stock').val(),
+                variant_cost_price: $(this).find('.variant_cost_price').val(),
                 buy_back_order: $(this).find('.buy_back_order').is(':checked') ? 'yes' : 'no'
               });
             });
@@ -1097,6 +1125,18 @@ jQuery(function($){
                     this.checked ? $wrap.slideDown(150) : $wrap.slideUp(150);
                 }
               });
+
+            // Bulk Cost Modal (open/close/apply)
+            $panel.on('click.ms', '#ms-bulk-cost-open',  () => { $panel.find('#ms-bulk-cost-modal').css('display','flex'); });
+            $panel.on('click.ms', '#ms-bulk-cost-close', () => { $panel.find('#ms-bulk-cost-modal').hide(); });
+            $panel.on('click.ms', '#ms-bulk-cost-cancel',() => { $panel.find('#ms-bulk-cost-modal').hide(); });
+
+            // Apply to all
+            $panel.on('click.ms', '#ms-bulk-cost-apply', function(){
+            const v = $panel.find('#ms-bulk-cost-input').val();
+            $panel.find('#flavor-repeater tbody input.variant_cost_price').val(v);
+            $panel.find('#ms-bulk-cost-modal').hide();
+            });
 
 
           // Master "Back Order" -> toggle all row checkboxes
@@ -1382,6 +1422,7 @@ add_action( 'woocommerce_process_product_meta', function( $post_id ) {
 				'flavor'         => sanitize_text_field( $flavor['flavor'] ),
 				'sku'            => sanitize_text_field( $flavor['sku'] ),
 				'stock'          => intval( $flavor['stock'] ),
+                'variant_cost_price' => (isset($flavor['variant_cost_price']) && $flavor['variant_cost_price'] !== '') ? (float)$flavor['variant_cost_price'] : '',
 				'buy_back_order' => ( isset( $flavor['buy_back_order'] ) && 'yes' === $flavor['buy_back_order'] ) ? 'yes' : 'no',
 			);
 		}
