@@ -1187,6 +1187,9 @@ jQuery(function($){
 		#quantity-repeater tbody tr td input[type=text] {
 			width: 100% !important;
 		}
+		#flavor-repeater tbody tr td input[type=text] {
+			width: 100% !important;
+		}
     </style>
 
     <?php
