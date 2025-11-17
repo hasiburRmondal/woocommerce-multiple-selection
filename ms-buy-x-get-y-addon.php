@@ -326,6 +326,22 @@ function ms_bxgy_promotion_page() {
 
                     <tr>
                         <th scope="row">
+                            <label for="apply_per_line"><?php esc_html_e('Application Method', 'woocommerce-multiple-selection'); ?></label>
+                        </th>
+                        <td>
+                            <select name="apply_per_line" id="apply_per_line" style="min-width: 300px;">
+                                <option value="0"><?php esc_html_e('Apply across entire cart (combined)', 'woocommerce-multiple-selection'); ?></option>
+                                <option value="1"><?php esc_html_e('Apply per cart line item (separate)', 'woocommerce-multiple-selection'); ?></option>
+                            </select>
+                            <p class="description">
+                                <strong><?php esc_html_e('Combined:', 'woocommerce-multiple-selection'); ?></strong> <?php esc_html_e('Counts all qualifying items together. Best for "Buy X from any product"', 'woocommerce-multiple-selection'); ?><br>
+                                <strong><?php esc_html_e('Separate:', 'woocommerce-multiple-selection'); ?></strong> <?php esc_html_e('Each cart line gets its own BOGO. Best for "Buy 2 of same product, get 1 free"', 'woocommerce-multiple-selection'); ?>
+                            </p>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <th scope="row">
                             <label for="max_applications"><?php esc_html_e('Maximum Applications', 'woocommerce-multiple-selection'); ?></label>
                         </th>
                         <td>
@@ -515,6 +531,7 @@ function ms_bxgy_promotion_page() {
             $('#get_quantity').val(promo.get_quantity);
             $('#discount_type').val(promo.discount_type).trigger('change');
             $('#discount_value').val(promo.discount_value || 50);
+            $('#apply_per_line').val(promo.apply_per_line || 0);
             $('#max_applications').val(promo.max_applications || 999);
             $('#priority').val(promo.priority || 10);
             $('#exclude_category_discount').prop('checked', promo.exclude_category_discount);
@@ -614,6 +631,7 @@ function ms_save_bxgy_promotion($post_data) {
         'get_quantity' => (int)$post_data['get_quantity'],
         'discount_type' => sanitize_text_field($post_data['discount_type']),
         'discount_value' => isset($post_data['discount_value']) ? (float)$post_data['discount_value'] : 100,
+        'apply_per_line' => isset($post_data['apply_per_line']) ? (int)$post_data['apply_per_line'] : 0,
         'max_applications' => isset($post_data['max_applications']) ? (int)$post_data['max_applications'] : 999,
         'priority' => isset($post_data['priority']) ? (int)$post_data['priority'] : 10,
         'exclude_category_discount' => isset($post_data['exclude_category_discount']) && $post_data['exclude_category_discount'] === '1',
@@ -668,33 +686,16 @@ function ms_apply_bxgy_promotions($cart) {
     foreach ($promotions as $promo) {
         if (!$promo['enabled']) continue;
 
-        // Check if buy requirements are met
-        $qualifying_items = ms_get_qualifying_items($cart, $promo, 'buy');
-        $total_buy_quantity = array_sum(array_column($qualifying_items, 'quantity'));
-
-        if ($total_buy_quantity < $promo['buy_quantity']) {
-            continue; // Not enough items to qualify
+        // Check if this should apply per line item or across cart
+        if (!empty($promo['apply_per_line'])) {
+            // Apply separately to each cart line item
+            $total_discount = ms_apply_bxgy_per_line($cart, $promo);
+        } else {
+            // Apply across entire cart (original behavior)
+            $total_discount = ms_apply_bxgy_combined($cart, $promo);
         }
 
-        // Calculate how many times promotion can be applied
-        $times_applicable = floor($total_buy_quantity / $promo['buy_quantity']);
-        $times_to_apply = min($times_applicable, $promo['max_applications']);
-
-        if ($times_to_apply < 1) continue;
-
-        // Get reward items
-        $reward_items = ms_get_reward_items($cart, $promo, $qualifying_items);
-        
-        if (empty($reward_items)) continue;
-
-        // Calculate discount
-        $total_reward_quantity = $promo['get_quantity'] * $times_to_apply;
-        $discount_amount = ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo);
-
-        if ($discount_amount > 0) {
-            $label = ms_get_bxgy_label($promo, $times_to_apply);
-            $cart->add_fee($label, -abs($discount_amount), true);
-            
+        if ($total_discount > 0) {
             $bxgy_applied = true;
             
             // Check if this promotion excludes category discounts
@@ -703,7 +704,7 @@ function ms_apply_bxgy_promotions($cart) {
             }
 
             if (current_user_can('manage_options')) {
-                error_log("MS BXGY: Applied {$promo['name']} - Discount: \${$discount_amount}");
+                error_log("MS BXGY: Applied {$promo['name']} - Total Discount: \${$total_discount}");
                 if (!empty($promo['exclude_category_discount'])) {
                     error_log("MS BXGY: Category discounts will be excluded");
                 }
@@ -717,6 +718,123 @@ function ms_apply_bxgy_promotions($cart) {
     } else {
         WC()->session->set('ms_bxgy_excludes_category_discount', false);
     }
+}
+
+/**
+ * Apply BXGY across entire cart (combined method)
+ */
+function ms_apply_bxgy_combined($cart, $promo) {
+    // Check if buy requirements are met
+    $qualifying_items = ms_get_qualifying_items($cart, $promo, 'buy');
+    $total_buy_quantity = array_sum(array_column($qualifying_items, 'quantity'));
+
+    if ($total_buy_quantity < $promo['buy_quantity']) {
+        return 0; // Not enough items to qualify
+    }
+
+    // Calculate how many times promotion can be applied
+    $times_applicable = floor($total_buy_quantity / $promo['buy_quantity']);
+    $times_to_apply = min($times_applicable, $promo['max_applications']);
+
+    if ($times_to_apply < 1) return 0;
+
+    // Get reward items
+    $reward_items = ms_get_reward_items($cart, $promo, $qualifying_items);
+    
+    if (empty($reward_items)) return 0;
+
+    // Calculate discount
+    $total_reward_quantity = $promo['get_quantity'] * $times_to_apply;
+    $discount_amount = ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo);
+
+    if ($discount_amount > 0) {
+        $label = ms_get_bxgy_label($promo, $times_to_apply);
+        $cart->add_fee($label, -abs($discount_amount), true);
+    }
+
+    return $discount_amount;
+}
+
+/**
+ * Apply BXGY per cart line item (separate method)
+ */
+function ms_apply_bxgy_per_line($cart, $promo) {
+    $total_discount = 0;
+    $applications = 0;
+
+    // Get qualifying items grouped by cart line
+    foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
+        $product_id = $cart_item['product_id'];
+        $quantity = $cart_item['quantity'];
+
+        // Count pieces for Multiple Selection products
+        $pieces_count = 1;
+        if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
+            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
+        }
+        $total_quantity = $pieces_count * $quantity;
+
+        // Check if this line qualifies
+        $qualifies = false;
+        if ($promo['buy_type'] === 'category') {
+            $product_categories = wp_get_post_terms($product_id, 'product_cat', ['fields' => 'ids']);
+            if (in_array($promo['buy_category_id'], $product_categories)) {
+                $qualifies = true;
+            }
+        } elseif ($promo['buy_type'] === 'product') {
+            if ($product_id == $promo['buy_product_id']) {
+                $qualifies = true;
+            }
+        }
+
+        if (!$qualifies || $total_quantity < $promo['buy_quantity']) {
+            continue; // This line doesn't qualify
+        }
+
+        // Calculate applications for this line
+        $line_applications = floor($total_quantity / $promo['buy_quantity']);
+        $line_applications = min($line_applications, $promo['max_applications'] - $applications);
+
+        if ($line_applications < 1) continue;
+
+        // Calculate per-item price
+        $line_total = $cart_item['line_total'];
+        $per_item_price = $pieces_count > 0 ? ($line_total / ($pieces_count * $quantity)) : 0;
+
+        // Calculate discount for this line
+        $line_reward_quantity = $promo['get_quantity'] * $line_applications;
+        $line_discount = $per_item_price * $line_reward_quantity;
+
+        // Apply discount percentage
+        if ($promo['discount_type'] === 'percentage') {
+            $line_discount = ($line_discount * $promo['discount_value']) / 100;
+        }
+
+        $total_discount += $line_discount;
+        $applications += $line_applications;
+
+        if (current_user_can('manage_options')) {
+            error_log(sprintf(
+                "MS BXGY Per-Line: %s | Items: %d | Applications: %d | Discount: $%.2f",
+                $cart_item['data']->get_name(),
+                $total_quantity,
+                $line_applications,
+                $line_discount
+            ));
+        }
+
+        // Check if we've hit max applications
+        if ($applications >= $promo['max_applications']) {
+            break;
+        }
+    }
+
+    if ($total_discount > 0 && $applications > 0) {
+        $label = ms_get_bxgy_label($promo, $applications);
+        $cart->add_fee($label, -abs($total_discount), true);
+    }
+
+    return $total_discount;
 }
 
 /**
@@ -827,6 +945,8 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
         error_log("- Discount value: " . ($promo['discount_value'] ?? 100));
     }
 
+    // Distribute discount across items fairly
+    // Instead of just taking cheapest items, apply proportionally
     foreach ($reward_items as $item) {
         if ($remaining_quantity <= 0) break;
 
@@ -861,6 +981,7 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
 
     if (current_user_can('manage_options')) {
         error_log("- Total discount amount: \${$discount_amount}");
+        error_log("- Remaining quantity not discounted: {$remaining_quantity}");
     }
 
     return $discount_amount;
