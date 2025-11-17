@@ -704,10 +704,27 @@ function ms_apply_bxgy_per_line($cart, $promo) {
 
         // Count pieces for Multiple Selection products
         $pieces_count = 1;
-        if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
-            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
+        $hold_qty = 1; // NEW: get hold_qty from quantity option
+        
+        if (isset($cart_item['custom_selection_data'])) {
+            $custom_data = $cart_item['custom_selection_data'];
+            
+            // Get number of flavors
+            if (isset($custom_data['flavors']) && is_array($custom_data['flavors'])) {
+                $pieces_count = count($custom_data['flavors']);
+            }
+            
+            // Get hold_qty from the selected quantity option
+            if (isset($custom_data['key'])) {
+                $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+                if (is_array($quantities) && isset($quantities[$custom_data['key']]['hold_qty'])) {
+                    $hold_qty = max(1, (int) $quantities[$custom_data['key']]['hold_qty']);
+                }
+            }
         }
-        $total_quantity = $pieces_count * $quantity;
+        
+        // CORRECT FORMULA: pieces × cart_qty × hold_qty
+        $total_quantity = $pieces_count * $quantity * $hold_qty;
 
         // Check if this line qualifies
         $qualifies = false;
@@ -781,10 +798,27 @@ function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
 
         // Count pieces for Multiple Selection products
         $pieces_count = 1;
-        if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
-            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
+        $hold_qty = 1; // NEW: get hold_qty from quantity option
+        
+        if (isset($cart_item['custom_selection_data'])) {
+            $custom_data = $cart_item['custom_selection_data'];
+            
+            // Get number of flavors
+            if (isset($custom_data['flavors']) && is_array($custom_data['flavors'])) {
+                $pieces_count = count($custom_data['flavors']);
+            }
+            
+            // Get hold_qty from the selected quantity option
+            if (isset($custom_data['key'])) {
+                $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+                if (is_array($quantities) && isset($quantities[$custom_data['key']]['hold_qty'])) {
+                    $hold_qty = max(1, (int) $quantities[$custom_data['key']]['hold_qty']);
+                }
+            }
         }
-        $total_quantity = $pieces_count * $quantity;
+        
+        // CORRECT FORMULA: pieces × cart_qty × hold_qty
+        $total_quantity = $pieces_count * $quantity * $hold_qty;
 
         // Calculate per-item price (divided by number of flavors)
         $line_total = $cart_item['line_total'];
@@ -1101,15 +1135,30 @@ function ms_debug_bxgy_calculation() {
     // Analyze cart items
     echo '<br><strong>Cart Analysis:</strong><br>';
     echo '<table border="1" cellpadding="5" style="border-collapse:collapse;background:#fff;">';
-    echo '<tr><th>Product</th><th>Categories</th><th>Flavors</th><th>Cart Qty</th><th>Total Items</th><th>Line Total</th><th>Per-Item Price</th></tr>';
+    echo '<tr><th>Product</th><th>Categories</th><th>Flavors</th><th>Hold Qty</th><th>Cart Qty</th><th>Total Items</th><th>Line Total</th><th>Per-Item Price</th></tr>';
     
     foreach (WC()->cart->get_cart() as $item) {
         $pieces = 1;
-        if (isset($item['custom_selection_data']['flavors']) && is_array($item['custom_selection_data']['flavors'])) {
-            $pieces = count($item['custom_selection_data']['flavors']);
+        $hold_qty = 1;
+        
+        if (isset($item['custom_selection_data'])) {
+            $custom = $item['custom_selection_data'];
+            
+            // Get pieces (flavors)
+            if (isset($custom['flavors']) && is_array($custom['flavors'])) {
+                $pieces = count($custom['flavors']);
+            }
+            
+            // Get hold_qty
+            if (isset($custom['key'])) {
+                $qs = get_post_meta($item['product_id'], '_custom_quantity_data', true);
+                if (is_array($qs) && isset($qs[$custom['key']]['hold_qty'])) {
+                    $hold_qty = max(1, (int) $qs[$custom['key']]['hold_qty']);
+                }
+            }
         }
         
-        $total_items = $pieces * $item['quantity'];
+        $total_items = $pieces * $item['quantity'] * $hold_qty;
         $per_item_price = $pieces > 0 ? ($item['line_total'] / ($pieces * $item['quantity'])) : 0;
         
         $cats = wp_get_post_terms($item['product_id'], 'product_cat');
@@ -1122,8 +1171,9 @@ function ms_debug_bxgy_calculation() {
         echo '<td>' . esc_html($item['data']->get_name()) . '</td>';
         echo '<td>' . implode('<br>', $cat_display) . '</td>';
         echo '<td>' . $pieces . '</td>';
+        echo '<td style="background:#ffffcc;"><strong>' . $hold_qty . '</strong></td>';
         echo '<td>' . $item['quantity'] . '</td>';
-        echo '<td><strong>' . $total_items . '</strong></td>';
+        echo '<td style="background:#ccffcc;"><strong>' . $total_items . '</strong></td>';
         echo '<td>$' . number_format($item['line_total'], 2) . '</td>';
         echo '<td><strong>$' . number_format($per_item_price, 2) . '</strong></td>';
         echo '</tr>';
@@ -1180,6 +1230,32 @@ function ms_debug_bxgy_calculation() {
         }
         
         echo '<br>';
+    }
+    
+    // Show how hold_qty is being calculated
+    echo '<br><strong>Hold Qty Extraction Test:</strong><br>';
+    foreach (WC()->cart->get_cart() as $ci) {
+        if (!isset($ci['custom_selection_data'])) continue;
+        $pid = $ci['product_id'];
+        $sel = $ci['custom_selection_data'];
+        $qs = get_post_meta($pid, '_custom_quantity_data', true);
+        $qs = is_array($qs) ? $qs : [];
+        
+        $key = $sel['key'] ?? null;
+        if ($key === null || !isset($qs[$key])) continue;
+        
+        $row = $qs[$key];
+        $title = $row['title'] ?? 'N/A';
+        $hold_qty_raw = $row['hold_qty'] ?? 'missing';
+        $hold_qty_int = isset($row['hold_qty']) ? (int) $row['hold_qty'] : 0;
+        
+        echo sprintf(
+            '   • Product ID %d: Title="%s" | hold_qty(raw)=%s | hold_qty(int)=%d<br>',
+            $pid,
+            esc_html($title),
+            esc_html($hold_qty_raw),
+            $hold_qty_int
+        );
     }
     
     echo '</div>';
