@@ -329,8 +329,17 @@ function ms_bxgy_promotion_page() {
                             <label for="max_applications"><?php esc_html_e('Maximum Applications', 'woocommerce-multiple-selection'); ?></label>
                         </th>
                         <td>
-                            <input type="number" name="max_applications" id="max_applications" value="1" min="1" style="width: 150px;">
-                            <p class="description"><?php esc_html_e('Maximum times this promotion can be applied per cart (e.g., buy 4 get 2 free with max 1 application).', 'woocommerce-multiple-selection'); ?></p>
+                            <input type="number" name="max_applications" id="max_applications" value="999" min="1" style="width: 150px;">
+                            <p class="description">
+                                <?php esc_html_e('Maximum times this promotion can be applied per cart. Set to 999 for unlimited applications.', 'woocommerce-multiple-selection'); ?>
+                                <br>
+                                <strong><?php esc_html_e('Note:', 'woocommerce-multiple-selection'); ?></strong> 
+                                <?php esc_html_e('Actual applications depend on cart items. Example: "Buy 2 Get 1 Free" needs 3 items per application.', 'woocommerce-multiple-selection'); ?>
+                            </p>
+                            <div id="application-calculator" style="margin-top: 10px; padding: 10px; background: #f0f0f1; border-radius: 4px; display: none;">
+                                <strong><?php esc_html_e('📊 Application Calculator:', 'woocommerce-multiple-selection'); ?></strong>
+                                <div id="calc-output" style="margin-top: 5px; font-family: monospace;"></div>
+                            </div>
                         </td>
                     </tr>
 
@@ -506,7 +515,7 @@ function ms_bxgy_promotion_page() {
             $('#get_quantity').val(promo.get_quantity);
             $('#discount_type').val(promo.discount_type).trigger('change');
             $('#discount_value').val(promo.discount_value || 50);
-            $('#max_applications').val(promo.max_applications || 1);
+            $('#max_applications').val(promo.max_applications || 999);
             $('#priority').val(promo.priority || 10);
             $('#exclude_category_discount').prop('checked', promo.exclude_category_discount);
             $('#enabled').prop('checked', promo.enabled);
@@ -536,6 +545,49 @@ function ms_bxgy_promotion_page() {
         $('#buy_type').trigger('change');
         $('#get_type').trigger('change');
         $('#discount_type').trigger('change');
+
+        // Application Calculator
+        function updateApplicationCalculator() {
+            const buyQty = parseInt($('#buy_quantity').val()) || 1;
+            const getQty = parseInt($('#get_quantity').val()) || 1;
+            const maxApps = parseInt($('#max_applications').val()) || 999;
+            
+            const itemsPerApp = buyQty + getQty;
+            
+            let output = '<?php esc_html_e('Items needed per application:', 'woocommerce-multiple-selection'); ?> <strong>' + buyQty + ' + ' + getQty + ' = ' + itemsPerApp + ' <?php esc_html_e('items', 'woocommerce-multiple-selection'); ?></strong><br>';
+            output += '<br><?php esc_html_e('Examples:', 'woocommerce-multiple-selection'); ?><br>';
+            
+            // Calculate for different cart sizes
+            const examples = [3, 5, 6, 10, 15, 20];
+            examples.forEach(function(cartSize) {
+                const possibleApps = Math.floor(cartSize / itemsPerApp);
+                const actualApps = Math.min(possibleApps, maxApps);
+                const itemsUsed = actualApps * itemsPerApp;
+                const itemsLeft = cartSize - itemsUsed;
+                
+                if (actualApps > 0) {
+                    output += '• ' + cartSize + ' <?php esc_html_e('items in cart', 'woocommerce-multiple-selection'); ?> → <strong>' + actualApps + ' <?php esc_html_e('applications', 'woocommerce-multiple-selection'); ?></strong>';
+                    output += ' (' + itemsUsed + ' <?php esc_html_e('used', 'woocommerce-multiple-selection'); ?>';
+                    if (itemsLeft > 0) {
+                        output += ', ' + itemsLeft + ' <?php esc_html_e('remaining', 'woocommerce-multiple-selection'); ?>';
+                    }
+                    output += ')';
+                    if (possibleApps > maxApps) {
+                        output += ' <span style="color: #d63638;">[<?php esc_html_e('limited by max', 'woocommerce-multiple-selection'); ?>]</span>';
+                    }
+                    output += '<br>';
+                }
+            });
+            
+            $('#calc-output').html(output);
+            $('#application-calculator').show();
+        }
+
+        // Update calculator when values change
+        $('#buy_quantity, #get_quantity, #max_applications').on('input change', updateApplicationCalculator);
+        
+        // Initial calculation
+        updateApplicationCalculator();
     });
     </script>
 
@@ -562,7 +614,7 @@ function ms_save_bxgy_promotion($post_data) {
         'get_quantity' => (int)$post_data['get_quantity'],
         'discount_type' => sanitize_text_field($post_data['discount_type']),
         'discount_value' => isset($post_data['discount_value']) ? (float)$post_data['discount_value'] : 100,
-        'max_applications' => isset($post_data['max_applications']) ? (int)$post_data['max_applications'] : 1,
+        'max_applications' => isset($post_data['max_applications']) ? (int)$post_data['max_applications'] : 999,
         'priority' => isset($post_data['priority']) ? (int)$post_data['priority'] : 10,
         'exclude_category_discount' => isset($post_data['exclude_category_discount']) && $post_data['exclude_category_discount'] === '1',
         'enabled' => isset($post_data['enabled']) && $post_data['enabled'] === '1',
@@ -1036,13 +1088,55 @@ function ms_debug_bxgy_calculation() {
         $qualifying = ms_get_qualifying_items(WC()->cart, $promo, 'buy');
         $total_qty = array_sum(array_column($qualifying, 'quantity'));
         
+        $items_per_app = $promo['buy_quantity'] + $promo['get_quantity'];
+        $possible_apps = floor($total_qty / $items_per_app);
+        $max_apps = $promo['max_applications'] ?? 1;
+        $actual_apps = min($possible_apps, $max_apps);
+        
         echo sprintf(
-            '📋 <strong>%s</strong>: Found %d qualifying items (need %d) - %s<br>',
+            '📋 <strong>%s</strong>: Found %d qualifying items (need %d)<br>',
             $promo['name'],
             $total_qty,
-            $promo['buy_quantity'],
-            $total_qty >= $promo['buy_quantity'] ? '✅ <strong>QUALIFIES</strong>' : '❌ Not enough'
+            $promo['buy_quantity']
         );
+        
+        echo sprintf(
+            '   └─ Items per application: %d (Buy %d + Get %d)<br>',
+            $items_per_app,
+            $promo['buy_quantity'],
+            $promo['get_quantity']
+        );
+        
+        echo sprintf(
+            '   └─ Possible applications: %d | Max allowed: %s | Actual: %d<br>',
+            $possible_apps,
+            $max_apps >= 999 ? '∞' : $max_apps,
+            $actual_apps
+        );
+        
+        if ($total_qty >= $promo['buy_quantity']) {
+            if ($actual_apps > 0) {
+                echo '   └─ <strong style="color: #00a32a;">✅ QUALIFIES - Will apply ' . $actual_apps . ' time(s)</strong><br>';
+                
+                if ($possible_apps > $max_apps) {
+                    echo '   └─ ⚠️ <span style="color: #d63638;">Limited by Max Applications setting (' . $max_apps . ')</span><br>';
+                }
+                
+                $items_used = $actual_apps * $items_per_app;
+                $items_remaining = $total_qty - $items_used;
+                echo sprintf(
+                    '   └─ Will use %d items, %d items will remain without discount<br>',
+                    $items_used,
+                    $items_remaining
+                );
+            } else {
+                echo '   └─ <strong style="color: #d63638;">❌ Not enough items for complete application</strong><br>';
+            }
+        } else {
+            echo '   └─ <strong style="color: #d63638;">❌ Not enough items to qualify</strong><br>';
+        }
+        
+        echo '<br>';
     }
     
     echo '</div>';
