@@ -1,195 +1,170 @@
 <?php
 /**
- * Buy X Get Y Promotion Add-on for Category-based Discount System
- * Extends the discount system with BOGO (Buy One Get One) style promotions
+ * Category-based Discount System for Multiple Selection Products
+ * Allows setting discounts for specific product categories with flexible discount types
+ * 
+ * @package WooCommerce_Multiple_Selection
+ * @version 1.0.0
  */
 
 if (!defined('ABSPATH')) exit;
 
 /**
- * Add admin menu for Buy X Get Y promotions
+ * Add admin menu for category discounts
  */
-add_action('admin_menu', 'ms_bxgy_promotion_menu', 61);
-function ms_bxgy_promotion_menu() {
+add_action('admin_menu', 'ms_category_discount_menu', 60);
+function ms_category_discount_menu() {
     add_submenu_page(
         'wmsp-type',
-        __('Buy X Get Y Promotions', 'woocommerce-multiple-selection'),
-        __('Buy X Get Y', 'woocommerce-multiple-selection'),
+        __('Category Discounts', 'woocommerce-multiple-selection'),
+        __('Category Discounts', 'woocommerce-multiple-selection'),
         'manage_woocommerce',
-        'ms-bxgy-promotions',
-        'ms_bxgy_promotion_page'
+        'ms-category-discounts',
+        'ms_category_discount_page'
     );
 }
 
 /**
  * Render the admin page
  */
-function ms_bxgy_promotion_page() {
+function ms_category_discount_page() {
     if (!current_user_can('manage_woocommerce')) {
         wp_die(__('You do not have sufficient permissions to access this page.'));
     }
 
     // Handle form submission
-    if (isset($_POST['ms_save_bxgy_promotion']) && check_admin_referer('ms_bxgy_promotion_nonce', 'ms_bxgy_promotion_nonce')) {
-        ms_save_bxgy_promotion($_POST);
-        echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__('Buy X Get Y promotion saved successfully!', 'woocommerce-multiple-selection') . '</p></div>';
+    if (isset($_POST['ms_save_category_discounts']) && check_admin_referer('ms_category_discount_nonce', 'ms_category_discount_nonce')) {
+        ms_save_category_discounts($_POST);
+        echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__('Category discounts saved successfully!', 'woocommerce-multiple-selection') . '</p></div>';
     }
 
     // Handle delete action
-    if (isset($_GET['action']) && $_GET['action'] === 'delete' && isset($_GET['promo_id']) && check_admin_referer('ms_delete_bxgy_' . $_GET['promo_id'], 'nonce')) {
-        ms_delete_bxgy_promotion($_GET['promo_id']);
-        echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__('Promotion deleted successfully!', 'woocommerce-multiple-selection') . '</p></div>';
+    if (isset($_GET['action']) && $_GET['action'] === 'delete' && isset($_GET['rule_id']) && check_admin_referer('ms_delete_discount_' . $_GET['rule_id'], 'nonce')) {
+        ms_delete_category_discount($_GET['rule_id']);
+        echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__('Discount rule deleted successfully!', 'woocommerce-multiple-selection') . '</p></div>';
     }
 
-    $promotions = get_option('ms_bxgy_promotions', []);
+    $discounts = get_option('ms_category_discounts', []);
     $categories = get_terms(['taxonomy' => 'product_cat', 'hide_empty' => false]);
-    $products = wc_get_products(['limit' => -1, 'status' => 'publish']);
     ?>
     
-    <div class="wrap ms-bxgy-promotions-wrap">
-        <h1><?php esc_html_e('Buy X Get Y Promotions', 'woocommerce-multiple-selection'); ?></h1>
+    <div class="wrap ms-category-discounts-wrap">
+        <h1><?php esc_html_e('Category Discounts', 'woocommerce-multiple-selection'); ?></h1>
         <p class="description">
-            <?php esc_html_e('Create "Buy X Get Y" style promotions. Customers who purchase qualifying items will automatically receive free or discounted products.', 'woocommerce-multiple-selection'); ?>
+            <?php esc_html_e('Set discounts that apply to cart line items from the same product category. Discounts are calculated based on the total of all items in each category.', 'woocommerce-multiple-selection'); ?>
         </p>
 
-        <!-- Existing Promotions -->
-        <?php if (!empty($promotions)) : ?>
-            <h2><?php esc_html_e('Active Promotions', 'woocommerce-multiple-selection'); ?></h2>
+        <!-- Existing Discount Rules -->
+        <?php if (!empty($discounts)) : ?>
+            <h2><?php esc_html_e('Active Discount Rules', 'woocommerce-multiple-selection'); ?></h2>
             <table class="wp-list-table widefat fixed striped">
                 <thead>
                     <tr>
                         <th style="width: 30px;">#</th>
-                        <th><?php esc_html_e('Promotion Name', 'woocommerce-multiple-selection'); ?></th>
-                        <th><?php esc_html_e('Buy Requirement', 'woocommerce-multiple-selection'); ?></th>
-                        <th><?php esc_html_e('Get Reward', 'woocommerce-multiple-selection'); ?></th>
-                        <th><?php esc_html_e('Type', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Category', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Discount Type', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Discount Value', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Min. Quantity', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Min. Amount', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Status', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Actions', 'woocommerce-multiple-selection'); ?></th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach ($promotions as $index => $promo) : ?>
+                    <?php foreach ($discounts as $index => $discount) : 
+                        $category = get_term($discount['category_id'], 'product_cat');
+                        $category_name = $category && !is_wp_error($category) ? $category->name : __('(Deleted Category)', 'woocommerce-multiple-selection');
+                    ?>
                         <tr>
                             <td><?php echo esc_html($index + 1); ?></td>
-                            <td><strong><?php echo esc_html($promo['name']); ?></strong></td>
-                            <td>
-                                <?php 
-                                echo esc_html__('Buy', 'woocommerce-multiple-selection') . ' ';
-                                echo '<strong>' . esc_html($promo['buy_quantity']) . '</strong> ';
-                                
-                                if ($promo['buy_type'] === 'category') {
-                                    $cat = get_term($promo['buy_category_id'], 'product_cat');
-                                    echo esc_html__('from', 'woocommerce-multiple-selection') . ' ';
-                                    echo '<em>' . ($cat && !is_wp_error($cat) ? esc_html($cat->name) : esc_html__('(Deleted Category)', 'woocommerce-multiple-selection')) . '</em>';
-                                } else {
-                                    $product = wc_get_product($promo['buy_product_id']);
-                                    echo esc_html__('of', 'woocommerce-multiple-selection') . ' ';
-                                    echo '<em>' . ($product ? esc_html($product->get_name()) : esc_html__('(Deleted Product)', 'woocommerce-multiple-selection')) . '</em>';
-                                }
-                                ?>
-                            </td>
-                            <td>
-                                <?php 
-                                echo esc_html__('Get', 'woocommerce-multiple-selection') . ' ';
-                                echo '<strong>' . esc_html($promo['get_quantity']) . '</strong> ';
-                                
-                                if ($promo['get_type'] === 'category') {
-                                    $cat = get_term($promo['get_category_id'], 'product_cat');
-                                    echo esc_html__('from', 'woocommerce-multiple-selection') . ' ';
-                                    echo '<em>' . ($cat && !is_wp_error($cat) ? esc_html($cat->name) : esc_html__('(Deleted Category)', 'woocommerce-multiple-selection')) . '</em>';
-                                } else {
-                                    $product = wc_get_product($promo['get_product_id']);
-                                    echo '<em>' . ($product ? esc_html($product->get_name()) : esc_html__('(Deleted Product)', 'woocommerce-multiple-selection')) . '</em>';
-                                }
-                                
-                                if ($promo['discount_type'] === 'percentage' && $promo['discount_value'] < 100) {
-                                    echo ' ' . esc_html__('at', 'woocommerce-multiple-selection') . ' ';
-                                    echo '<strong>' . esc_html($promo['discount_value']) . '%</strong> ' . esc_html__('off', 'woocommerce-multiple-selection');
-                                } else {
-                                    echo ' <strong>' . esc_html__('FREE', 'woocommerce-multiple-selection') . '</strong>';
-                                }
-                                ?>
-                            </td>
+                            <td><strong><?php echo esc_html($category_name); ?></strong></td>
                             <td>
                                 <?php 
                                 $types = [
-                                    'free' => __('100% Free', 'woocommerce-multiple-selection'),
-                                    'percentage' => __('Percentage Discount', 'woocommerce-multiple-selection'),
+                                    'percentage' => __('Percentage', 'woocommerce-multiple-selection'),
+                                    'fixed' => __('Fixed Amount', 'woocommerce-multiple-selection'),
+                                    'tiered_percentage' => __('Tiered Percentage', 'woocommerce-multiple-selection'),
+                                    'tiered_fixed' => __('Tiered Fixed', 'woocommerce-multiple-selection'),
                                 ];
-                                echo '<span class="ms-badge ms-badge-' . esc_attr($promo['discount_type']) . '">';
-                                echo esc_html($types[$promo['discount_type']] ?? $promo['discount_type']);
-                                echo '</span>';
+                                echo esc_html($types[$discount['discount_type']] ?? $discount['discount_type']);
                                 ?>
                             </td>
                             <td>
-                                <?php if ($promo['enabled']) : ?>
+                                <?php 
+                                if (in_array($discount['discount_type'], ['tiered_percentage', 'tiered_fixed'])) {
+                                    echo '<em>' . esc_html__('See tiers below', 'woocommerce-multiple-selection') . '</em>';
+                                } else {
+                                    echo $discount['discount_type'] === 'percentage' 
+                                        ? esc_html($discount['discount_value']) . '%' 
+                                        : wc_price($discount['discount_value']);
+                                }
+                                ?>
+                            </td>
+                            <td><?php echo esc_html($discount['min_quantity'] ?? 0); ?></td>
+                            <td><?php echo $discount['min_amount'] ? wc_price($discount['min_amount']) : '—'; ?></td>
+                            <td>
+                                <?php if ($discount['enabled']) : ?>
                                     <span class="ms-status-badge ms-status-active"><?php esc_html_e('Active', 'woocommerce-multiple-selection'); ?></span>
                                 <?php else : ?>
                                     <span class="ms-status-badge ms-status-inactive"><?php esc_html_e('Inactive', 'woocommerce-multiple-selection'); ?></span>
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <a href="#" class="button button-small ms-edit-bxgy" data-index="<?php echo esc_attr($index); ?>">
+                                <a href="#" class="button button-small ms-edit-discount" data-index="<?php echo esc_attr($index); ?>">
                                     <?php esc_html_e('Edit', 'woocommerce-multiple-selection'); ?>
                                 </a>
-                                <a href="<?php echo esc_url(wp_nonce_url(add_query_arg(['action' => 'delete', 'promo_id' => $index]), 'ms_delete_bxgy_' . $index, 'nonce')); ?>" 
+                                <a href="<?php echo esc_url(wp_nonce_url(add_query_arg(['action' => 'delete', 'rule_id' => $index]), 'ms_delete_discount_' . $index, 'nonce')); ?>" 
                                    class="button button-small button-link-delete" 
-                                   onclick="return confirm('<?php esc_attr_e('Are you sure you want to delete this promotion?', 'woocommerce-multiple-selection'); ?>')">
+                                   onclick="return confirm('<?php esc_attr_e('Are you sure you want to delete this discount rule?', 'woocommerce-multiple-selection'); ?>')">
                                     <?php esc_html_e('Delete', 'woocommerce-multiple-selection'); ?>
                                 </a>
                             </td>
                         </tr>
+                        <?php if (!empty($discount['tiers']) && is_array($discount['tiers'])) : ?>
+                            <tr class="ms-tier-details">
+                                <td></td>
+                                <td colspan="7">
+                                    <strong><?php esc_html_e('Discount Tiers:', 'woocommerce-multiple-selection'); ?></strong>
+                                    <ul style="margin: 5px 0 5px 20px;">
+                                        <?php foreach ($discount['tiers'] as $tier) : ?>
+                                            <li>
+                                                <?php 
+                                                printf(
+                                                    esc_html__('From %s items: %s', 'woocommerce-multiple-selection'),
+                                                    '<strong>' . esc_html($tier['min_qty']) . '</strong>',
+                                                    $discount['discount_type'] === 'tiered_percentage' 
+                                                        ? '<strong>' . esc_html($tier['value']) . '%</strong>' 
+                                                        : '<strong>' . wc_price($tier['value']) . '</strong>'
+                                                );
+                                                ?>
+                                            </li>
+                                        <?php endforeach; ?>
+                                    </ul>
+                                </td>
+                            </tr>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                 </tbody>
             </table>
             <br>
         <?php endif; ?>
 
-        <!-- Add/Edit Promotion Form -->
-        <div class="ms-promotion-form-container">
-            <h2 id="ms-form-title"><?php esc_html_e('Add New Promotion', 'woocommerce-multiple-selection'); ?></h2>
+        <!-- Add/Edit Discount Form -->
+        <div class="ms-discount-form-container">
+            <h2 id="ms-form-title"><?php esc_html_e('Add New Discount Rule', 'woocommerce-multiple-selection'); ?></h2>
             
-            <form method="post" id="ms-bxgy-promotion-form">
-                <?php wp_nonce_field('ms_bxgy_promotion_nonce', 'ms_bxgy_promotion_nonce'); ?>
-                <input type="hidden" name="ms_save_bxgy_promotion" value="1">
+            <form method="post" id="ms-category-discount-form">
+                <?php wp_nonce_field('ms_category_discount_nonce', 'ms_category_discount_nonce'); ?>
+                <input type="hidden" name="ms_save_category_discounts" value="1">
                 <input type="hidden" name="edit_index" id="edit_index" value="">
 
                 <table class="form-table">
                     <tr>
                         <th scope="row">
-                            <label for="promo_name"><?php esc_html_e('Promotion Name', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
+                            <label for="category_id"><?php esc_html_e('Product Category', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
                         </th>
                         <td>
-                            <input type="text" name="promo_name" id="promo_name" required style="width: 400px;" placeholder="<?php esc_attr_e('e.g., Buy 2 Get 1 Free', 'woocommerce-multiple-selection'); ?>">
-                            <p class="description"><?php esc_html_e('Internal name for this promotion (not shown to customers).', 'woocommerce-multiple-selection'); ?></p>
-                        </td>
-                    </tr>
-
-                    <!-- BUY Section -->
-                    <tr>
-                        <th colspan="2" style="background: #f0f0f1; padding: 10px;">
-                            <h3 style="margin: 0;"><?php esc_html_e('🛒 Buy Requirements', 'woocommerce-multiple-selection'); ?></h3>
-                        </th>
-                    </tr>
-
-                    <tr>
-                        <th scope="row">
-                            <label for="buy_type"><?php esc_html_e('Buy From', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="buy_type" id="buy_type" required style="min-width: 300px;">
-                                <option value="category"><?php esc_html_e('Any product from category', 'woocommerce-multiple-selection'); ?></option>
-                                <option value="product"><?php esc_html_e('Specific product', 'woocommerce-multiple-selection'); ?></option>
-                            </select>
-                        </td>
-                    </tr>
-
-                    <tr class="buy-category-row">
-                        <th scope="row">
-                            <label for="buy_category_id"><?php esc_html_e('Buy Category', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="buy_category_id" id="buy_category_id" style="min-width: 300px;">
+                            <select name="category_id" id="category_id" required style="min-width: 300px;">
                                 <option value=""><?php esc_html_e('— Select Category —', 'woocommerce-multiple-selection'); ?></option>
                                 <?php foreach ($categories as $cat) : ?>
                                     <option value="<?php echo esc_attr($cat->term_id); ?>">
@@ -197,96 +172,7 @@ function ms_bxgy_promotion_page() {
                                     </option>
                                 <?php endforeach; ?>
                             </select>
-                        </td>
-                    </tr>
-
-                    <tr class="buy-product-row" style="display: none;">
-                        <th scope="row">
-                            <label for="buy_product_id"><?php esc_html_e('Buy Product', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="buy_product_id" id="buy_product_id" style="min-width: 300px;">
-                                <option value=""><?php esc_html_e('— Select Product —', 'woocommerce-multiple-selection'); ?></option>
-                                <?php foreach ($products as $product) : ?>
-                                    <option value="<?php echo esc_attr($product->get_id()); ?>">
-                                        <?php echo esc_html($product->get_name()); ?> (<?php echo wc_price($product->get_price()); ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </td>
-                    </tr>
-
-                    <tr>
-                        <th scope="row">
-                            <label for="buy_quantity"><?php esc_html_e('Buy Quantity', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <input type="number" name="buy_quantity" id="buy_quantity" value="1" min="1" required style="width: 150px;">
-                            <p class="description"><?php esc_html_e('Number of items customer must buy to qualify for this promotion.', 'woocommerce-multiple-selection'); ?></p>
-                        </td>
-                    </tr>
-
-                    <!-- GET Section -->
-                    <tr>
-                        <th colspan="2" style="background: #f0f0f1; padding: 10px;">
-                            <h3 style="margin: 0;"><?php esc_html_e('🎁 Get Rewards', 'woocommerce-multiple-selection'); ?></h3>
-                        </th>
-                    </tr>
-
-                    <tr>
-                        <th scope="row">
-                            <label for="get_type"><?php esc_html_e('Get From', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="get_type" id="get_type" required style="min-width: 300px;">
-                                <option value="category"><?php esc_html_e('Any product from category', 'woocommerce-multiple-selection'); ?></option>
-                                <option value="product"><?php esc_html_e('Specific product', 'woocommerce-multiple-selection'); ?></option>
-                                <option value="same"><?php esc_html_e('Same as purchased product', 'woocommerce-multiple-selection'); ?></option>
-                                <option value="cheapest"><?php esc_html_e('Cheapest item in cart (from buy selection)', 'woocommerce-multiple-selection'); ?></option>
-                            </select>
-                            <p class="description"><?php esc_html_e('Choose what the customer gets as a reward.', 'woocommerce-multiple-selection'); ?></p>
-                        </td>
-                    </tr>
-
-                    <tr class="get-category-row">
-                        <th scope="row">
-                            <label for="get_category_id"><?php esc_html_e('Get Category', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="get_category_id" id="get_category_id" style="min-width: 300px;">
-                                <option value=""><?php esc_html_e('— Select Category —', 'woocommerce-multiple-selection'); ?></option>
-                                <?php foreach ($categories as $cat) : ?>
-                                    <option value="<?php echo esc_attr($cat->term_id); ?>">
-                                        <?php echo esc_html($cat->name); ?> (<?php echo esc_html($cat->count); ?> <?php esc_html_e('products', 'woocommerce-multiple-selection'); ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </td>
-                    </tr>
-
-                    <tr class="get-product-row" style="display: none;">
-                        <th scope="row">
-                            <label for="get_product_id"><?php esc_html_e('Get Product', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <select name="get_product_id" id="get_product_id" style="min-width: 300px;">
-                                <option value=""><?php esc_html_e('— Select Product —', 'woocommerce-multiple-selection'); ?></option>
-                                <?php foreach ($products as $product) : ?>
-                                    <option value="<?php echo esc_attr($product->get_id()); ?>">
-                                        <?php echo esc_html($product->get_name()); ?> (<?php echo wc_price($product->get_price()); ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </td>
-                    </tr>
-
-                    <tr>
-                        <th scope="row">
-                            <label for="get_quantity"><?php esc_html_e('Get Quantity', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
-                        </th>
-                        <td>
-                            <input type="number" name="get_quantity" id="get_quantity" value="1" min="1" required style="width: 150px;">
-                            <p class="description"><?php esc_html_e('Number of items customer will receive as reward.', 'woocommerce-multiple-selection'); ?></p>
+                            <p class="description"><?php esc_html_e('Select the product category this discount applies to.', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
 
@@ -296,68 +182,93 @@ function ms_bxgy_promotion_page() {
                         </th>
                         <td>
                             <select name="discount_type" id="discount_type" required style="min-width: 300px;">
-                                <option value="free"><?php esc_html_e('100% Free (Get items completely free)', 'woocommerce-multiple-selection'); ?></option>
-                                <option value="percentage"><?php esc_html_e('Percentage Discount (Get items at discount)', 'woocommerce-multiple-selection'); ?></option>
+                                <option value="percentage"><?php esc_html_e('Percentage Discount (%)', 'woocommerce-multiple-selection'); ?></option>
+                                <option value="fixed"><?php esc_html_e('Fixed Amount Discount', 'woocommerce-multiple-selection'); ?></option>
+                                <option value="tiered_percentage"><?php esc_html_e('Tiered Percentage (Quantity-based)', 'woocommerce-multiple-selection'); ?></option>
+                                <option value="tiered_fixed"><?php esc_html_e('Tiered Fixed Amount (Quantity-based)', 'woocommerce-multiple-selection'); ?></option>
                             </select>
+                            <p class="description"><?php esc_html_e('Choose how the discount should be calculated.', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
 
-                    <tr class="discount-value-row" style="display: none;">
+                    <tr class="simple-discount-row">
                         <th scope="row">
-                            <label for="discount_value"><?php esc_html_e('Discount Percentage', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
+                            <label for="discount_value"><span class="discount-label"><?php esc_html_e('Discount Value', 'woocommerce-multiple-selection'); ?></span> <span class="required">*</span></label>
                         </th>
                         <td>
-                            <input type="number" name="discount_value" id="discount_value" value="50" min="1" max="99" step="1" style="width: 150px;">
-                            <span>%</span>
-                            <p class="description"><?php esc_html_e('Percentage discount on reward items (1-99%). For 100% free, select "100% Free" option above.', 'woocommerce-multiple-selection'); ?></p>
+                            <input type="number" name="discount_value" id="discount_value" step="0.01" min="0" style="width: 200px;">
+                            <span class="discount-unit">%</span>
+                            <p class="description discount-description">
+                                <?php esc_html_e('Enter the discount percentage (e.g., 10 for 10% off).', 'woocommerce-multiple-selection'); ?>
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Tiered Discount Section -->
+                    <tr class="tiered-discount-row" style="display: none;">
+                        <th scope="row">
+                            <label><?php esc_html_e('Discount Tiers', 'woocommerce-multiple-selection'); ?> <span class="required">*</span></label>
+                        </th>
+                        <td>
+                            <div id="tier-container">
+                                <div class="tier-row" data-tier="0">
+                                    <input type="number" name="tiers[0][min_qty]" placeholder="<?php esc_attr_e('Min Qty', 'woocommerce-multiple-selection'); ?>" min="1" style="width: 100px;" class="tier-min-qty">
+                                    <input type="number" name="tiers[0][value]" placeholder="<?php esc_attr_e('Discount', 'woocommerce-multiple-selection'); ?>" step="0.01" min="0" style="width: 120px;" class="tier-value">
+                                    <span class="tier-unit">%</span>
+                                    <button type="button" class="button remove-tier" style="display: none;"><?php esc_html_e('Remove', 'woocommerce-multiple-selection'); ?></button>
+                                </div>
+                            </div>
+                            <button type="button" class="button" id="add-tier"><?php esc_html_e('+ Add Tier', 'woocommerce-multiple-selection'); ?></button>
+                            <p class="description"><?php esc_html_e('Add quantity tiers with different discount values. Example: 2 items = 5%, 5 items = 10%, 10 items = 15%', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
 
                     <tr>
                         <th scope="row">
-                            <label for="max_applications"><?php esc_html_e('Maximum Applications', 'woocommerce-multiple-selection'); ?></label>
+                            <label for="min_quantity"><?php esc_html_e('Minimum Quantity', 'woocommerce-multiple-selection'); ?></label>
                         </th>
                         <td>
-                            <input type="number" name="max_applications" id="max_applications" value="1" min="1" style="width: 150px;">
-                            <p class="description"><?php esc_html_e('Maximum times this promotion can be applied per cart (e.g., buy 4 get 2 free with max 1 application).', 'woocommerce-multiple-selection'); ?></p>
+                            <input type="number" name="min_quantity" id="min_quantity" value="0" min="0" style="width: 200px;">
+                            <p class="description"><?php esc_html_e('Minimum total quantity of items in this category required to apply discount (0 = no minimum).', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
 
                     <tr>
                         <th scope="row">
-                            <label for="priority"><?php esc_html_e('Priority', 'woocommerce-multiple-selection'); ?></label>
+                            <label for="min_amount"><?php esc_html_e('Minimum Amount', 'woocommerce-multiple-selection'); ?></label>
                         </th>
                         <td>
-                            <input type="number" name="priority" id="priority" value="10" min="1" style="width: 150px;">
-                            <p class="description"><?php esc_html_e('Lower numbers = higher priority. If multiple promotions apply, highest priority wins.', 'woocommerce-multiple-selection'); ?></p>
+                            <input type="number" name="min_amount" id="min_amount" value="0" step="0.01" min="0" style="width: 200px;">
+                            <span><?php echo esc_html(get_woocommerce_currency_symbol()); ?></span>
+                            <p class="description"><?php esc_html_e('Minimum cart subtotal for this category required to apply discount (0 = no minimum).', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
 
                     <tr>
                         <th scope="row">
-                            <label for="enabled"><?php esc_html_e('Enable Promotion', 'woocommerce-multiple-selection'); ?></label>
+                            <label for="enabled"><?php esc_html_e('Enable Discount', 'woocommerce-multiple-selection'); ?></label>
                         </th>
                         <td>
                             <label>
                                 <input type="checkbox" name="enabled" id="enabled" value="1" checked>
                                 <?php esc_html_e('Active', 'woocommerce-multiple-selection'); ?>
                             </label>
-                            <p class="description"><?php esc_html_e('Uncheck to temporarily disable this promotion without deleting it.', 'woocommerce-multiple-selection'); ?></p>
+                            <p class="description"><?php esc_html_e('Uncheck to temporarily disable this discount without deleting it.', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
                 </table>
 
-                <?php submit_button(__('Save Promotion', 'woocommerce-multiple-selection'), 'primary', 'submit', false); ?>
+                <?php submit_button(__('Save Discount Rule', 'woocommerce-multiple-selection'), 'primary', 'submit', false); ?>
                 <button type="button" class="button" id="cancel-edit" style="display: none; margin-left: 10px;"><?php esc_html_e('Cancel', 'woocommerce-multiple-selection'); ?></button>
             </form>
         </div>
     </div>
 
     <style>
-        .ms-bxgy-promotions-wrap {
+        .ms-category-discounts-wrap {
             max-width: 1200px;
         }
-        .ms-promotion-form-container {
+        .ms-discount-form-container {
             background: #fff;
             border: 1px solid #ccd0d4;
             padding: 20px;
@@ -379,128 +290,152 @@ function ms_bxgy_promotion_page() {
             background: #dba617;
             color: #fff;
         }
-        .ms-badge {
-            display: inline-block;
-            padding: 4px 8px;
-            border-radius: 3px;
-            font-size: 11px;
-            font-weight: 600;
-        }
-        .ms-badge-free {
-            background: #00a32a;
-            color: #fff;
-        }
-        .ms-badge-percentage {
-            background: #2271b1;
-            color: #fff;
-        }
         .required {
             color: #d63638;
+        }
+        .tier-row {
+            margin-bottom: 10px;
+            padding: 10px;
+            background: #f6f7f7;
+            border-radius: 4px;
+        }
+        .tier-row input {
+            margin-right: 5px;
+        }
+        .tier-unit {
+            font-weight: bold;
+            margin: 0 10px;
+        }
+        .ms-tier-details td {
+            background: #f9f9f9;
+            border-left: 3px solid #2271b1;
+        }
+        #tier-container {
+            margin-bottom: 10px;
         }
     </style>
 
     <script>
     jQuery(document).ready(function($) {
-        const promotionsData = <?php echo wp_json_encode($promotions); ?>;
+        let tierCount = 0;
+        const discountsData = <?php echo wp_json_encode($discounts); ?>;
 
-        // Toggle buy type fields
-        $('#buy_type').on('change', function() {
-            const type = $(this).val();
-            if (type === 'category') {
-                $('.buy-category-row').show();
-                $('.buy-product-row').hide();
-                $('#buy_category_id').attr('required', 'required');
-                $('#buy_product_id').removeAttr('required');
-            } else {
-                $('.buy-category-row').hide();
-                $('.buy-product-row').show();
-                $('#buy_product_id').attr('required', 'required');
-                $('#buy_category_id').removeAttr('required');
-            }
-        });
-
-        // Toggle get type fields
-        $('#get_type').on('change', function() {
-            const type = $(this).val();
-            if (type === 'category') {
-                $('.get-category-row').show();
-                $('.get-product-row').hide();
-                $('#get_category_id').attr('required', 'required');
-                $('#get_product_id').removeAttr('required');
-            } else if (type === 'product') {
-                $('.get-category-row').hide();
-                $('.get-product-row').show();
-                $('#get_product_id').attr('required', 'required');
-                $('#get_category_id').removeAttr('required');
-            } else {
-                $('.get-category-row').hide();
-                $('.get-product-row').hide();
-                $('#get_category_id').removeAttr('required');
-                $('#get_product_id').removeAttr('required');
-            }
-        });
-
-        // Toggle discount value field
+        // Toggle discount type fields
         $('#discount_type').on('change', function() {
             const type = $(this).val();
-            if (type === 'percentage') {
-                $('.discount-value-row').show();
-                $('#discount_value').attr('required', 'required');
-            } else {
-                $('.discount-value-row').hide();
+            const isTiered = type === 'tiered_percentage' || type === 'tiered_fixed';
+            const isPercentage = type === 'percentage' || type === 'tiered_percentage';
+            
+            if (isTiered) {
+                $('.simple-discount-row').hide();
+                $('.tiered-discount-row').show();
                 $('#discount_value').removeAttr('required');
+            } else {
+                $('.simple-discount-row').show();
+                $('.tiered-discount-row').hide();
+                $('#discount_value').attr('required', 'required');
+            }
+
+            // Update unit display
+            if (isPercentage) {
+                $('.discount-unit').text('%');
+                $('.tier-unit').text('%');
+                $('.discount-description').text('<?php esc_html_e('Enter the discount percentage (e.g., 10 for 10% off).', 'woocommerce-multiple-selection'); ?>');
+            } else if (type === 'fixed') {
+                $('.discount-unit').text('<?php echo esc_js(get_woocommerce_currency_symbol()); ?>');
+                $('.discount-description').text('<?php esc_html_e('Enter the fixed discount amount.', 'woocommerce-multiple-selection'); ?>');
+            } else {
+                $('.tier-unit').text('<?php echo esc_js(get_woocommerce_currency_symbol()); ?>');
             }
         });
 
-        // Edit promotion
-        $('.ms-edit-bxgy').on('click', function(e) {
+        // Add tier
+        $('#add-tier').on('click', function() {
+            tierCount++;
+            const unit = $('#discount_type').val() === 'tiered_percentage' ? '%' : '<?php echo esc_js(get_woocommerce_currency_symbol()); ?>';
+            const newTier = `
+                <div class="tier-row" data-tier="${tierCount}">
+                    <input type="number" name="tiers[${tierCount}][min_qty]" placeholder="<?php esc_attr_e('Min Qty', 'woocommerce-multiple-selection'); ?>" min="1" style="width: 100px;" class="tier-min-qty">
+                    <input type="number" name="tiers[${tierCount}][value]" placeholder="<?php esc_attr_e('Discount', 'woocommerce-multiple-selection'); ?>" step="0.01" min="0" style="width: 120px;" class="tier-value">
+                    <span class="tier-unit">${unit}</span>
+                    <button type="button" class="button remove-tier"><?php esc_html_e('Remove', 'woocommerce-multiple-selection'); ?></button>
+                </div>
+            `;
+            $('#tier-container').append(newTier);
+            updateRemoveButtons();
+        });
+
+        // Remove tier
+        $(document).on('click', '.remove-tier', function() {
+            $(this).closest('.tier-row').remove();
+            updateRemoveButtons();
+        });
+
+        function updateRemoveButtons() {
+            const tierRows = $('.tier-row');
+            if (tierRows.length > 1) {
+                $('.remove-tier').show();
+            } else {
+                $('.remove-tier').hide();
+            }
+        }
+
+        // Edit discount
+        $('.ms-edit-discount').on('click', function(e) {
             e.preventDefault();
             const index = $(this).data('index');
-            const promo = promotionsData[index];
+            const discount = discountsData[index];
             
-            if (!promo) return;
+            if (!discount) return;
 
             // Populate form
             $('#edit_index').val(index);
-            $('#promo_name').val(promo.name);
-            $('#buy_type').val(promo.buy_type).trigger('change');
-            $('#buy_category_id').val(promo.buy_category_id || '');
-            $('#buy_product_id').val(promo.buy_product_id || '');
-            $('#buy_quantity').val(promo.buy_quantity);
-            $('#get_type').val(promo.get_type).trigger('change');
-            $('#get_category_id').val(promo.get_category_id || '');
-            $('#get_product_id').val(promo.get_product_id || '');
-            $('#get_quantity').val(promo.get_quantity);
-            $('#discount_type').val(promo.discount_type).trigger('change');
-            $('#discount_value').val(promo.discount_value || 50);
-            $('#max_applications').val(promo.max_applications || 1);
-            $('#priority').val(promo.priority || 10);
-            $('#enabled').prop('checked', promo.enabled);
+            $('#category_id').val(discount.category_id);
+            $('#discount_type').val(discount.discount_type).trigger('change');
+            $('#discount_value').val(discount.discount_value);
+            $('#min_quantity').val(discount.min_quantity || 0);
+            $('#min_amount').val(discount.min_amount || 0);
+            $('#enabled').prop('checked', discount.enabled);
+
+            // Handle tiers if present
+            if (discount.tiers && discount.tiers.length > 0) {
+                $('#tier-container').empty();
+                discount.tiers.forEach((tier, i) => {
+                    const unit = discount.discount_type === 'tiered_percentage' ? '%' : '<?php echo esc_js(get_woocommerce_currency_symbol()); ?>';
+                    const tierHtml = `
+                        <div class="tier-row" data-tier="${i}">
+                            <input type="number" name="tiers[${i}][min_qty]" value="${tier.min_qty}" placeholder="<?php esc_attr_e('Min Qty', 'woocommerce-multiple-selection'); ?>" min="1" style="width: 100px;" class="tier-min-qty">
+                            <input type="number" name="tiers[${i}][value]" value="${tier.value}" placeholder="<?php esc_attr_e('Discount', 'woocommerce-multiple-selection'); ?>" step="0.01" min="0" style="width: 120px;" class="tier-value">
+                            <span class="tier-unit">${unit}</span>
+                            <button type="button" class="button remove-tier">${i > 0 ? '<?php esc_html_e('Remove', 'woocommerce-multiple-selection'); ?>' : ''}</button>
+                        </div>
+                    `;
+                    $('#tier-container').append(tierHtml);
+                });
+                tierCount = discount.tiers.length - 1;
+                updateRemoveButtons();
+            }
 
             // Update UI
-            $('#ms-form-title').text('<?php esc_html_e('Edit Promotion', 'woocommerce-multiple-selection'); ?>');
+            $('#ms-form-title').text('<?php esc_html_e('Edit Discount Rule', 'woocommerce-multiple-selection'); ?>');
             $('#cancel-edit').show();
             
             // Scroll to form
             $('html, body').animate({
-                scrollTop: $('#ms-bxgy-promotion-form').offset().top - 50
+                scrollTop: $('#ms-category-discount-form').offset().top - 50
             }, 500);
         });
 
         // Cancel edit
         $('#cancel-edit').on('click', function() {
-            $('#ms-bxgy-promotion-form')[0].reset();
+            $('#ms-category-discount-form')[0].reset();
             $('#edit_index').val('');
-            $('#ms-form-title').text('<?php esc_html_e('Add New Promotion', 'woocommerce-multiple-selection'); ?>');
+            $('#ms-form-title').text('<?php esc_html_e('Add New Discount Rule', 'woocommerce-multiple-selection'); ?>');
             $(this).hide();
-            $('#buy_type').trigger('change');
-            $('#get_type').trigger('change');
             $('#discount_type').trigger('change');
         });
 
         // Initialize
-        $('#buy_type').trigger('change');
-        $('#get_type').trigger('change');
         $('#discount_type').trigger('change');
     });
     </script>
@@ -509,370 +444,765 @@ function ms_bxgy_promotion_page() {
 }
 
 /**
- * Save Buy X Get Y promotion
+ * Save category discounts
  */
-function ms_save_bxgy_promotion($post_data) {
-    $promotions = get_option('ms_bxgy_promotions', []);
+function ms_save_category_discounts($post_data) {
+    $discounts = get_option('ms_category_discounts', []);
     
     $edit_index = isset($post_data['edit_index']) && $post_data['edit_index'] !== '' ? (int)$post_data['edit_index'] : -1;
     
-    $new_promotion = [
-        'name' => sanitize_text_field($post_data['promo_name']),
-        'buy_type' => sanitize_text_field($post_data['buy_type']),
-        'buy_category_id' => isset($post_data['buy_category_id']) ? (int)$post_data['buy_category_id'] : 0,
-        'buy_product_id' => isset($post_data['buy_product_id']) ? (int)$post_data['buy_product_id'] : 0,
-        'buy_quantity' => (int)$post_data['buy_quantity'],
-        'get_type' => sanitize_text_field($post_data['get_type']),
-        'get_category_id' => isset($post_data['get_category_id']) ? (int)$post_data['get_category_id'] : 0,
-        'get_product_id' => isset($post_data['get_product_id']) ? (int)$post_data['get_product_id'] : 0,
-        'get_quantity' => (int)$post_data['get_quantity'],
+    $new_discount = [
+        'category_id' => (int)$post_data['category_id'],
         'discount_type' => sanitize_text_field($post_data['discount_type']),
-        'discount_value' => isset($post_data['discount_value']) ? (float)$post_data['discount_value'] : 100,
-        'max_applications' => isset($post_data['max_applications']) ? (int)$post_data['max_applications'] : 1,
-        'priority' => isset($post_data['priority']) ? (int)$post_data['priority'] : 10,
+        'discount_value' => isset($post_data['discount_value']) ? (float)$post_data['discount_value'] : 0,
+        'min_quantity' => isset($post_data['min_quantity']) ? (int)$post_data['min_quantity'] : 0,
+        'min_amount' => isset($post_data['min_amount']) ? (float)$post_data['min_amount'] : 0,
         'enabled' => isset($post_data['enabled']) && $post_data['enabled'] === '1',
+        'tiers' => []
     ];
 
-    if ($edit_index >= 0 && isset($promotions[$edit_index])) {
-        $promotions[$edit_index] = $new_promotion;
+    // Handle tiered discounts
+    if (in_array($new_discount['discount_type'], ['tiered_percentage', 'tiered_fixed']) && isset($post_data['tiers'])) {
+        foreach ($post_data['tiers'] as $tier) {
+            if (!empty($tier['min_qty']) && isset($tier['value'])) {
+                $new_discount['tiers'][] = [
+                    'min_qty' => (int)$tier['min_qty'],
+                    'value' => (float)$tier['value']
+                ];
+            }
+        }
+        // Sort tiers by min_qty ascending
+        usort($new_discount['tiers'], function($a, $b) {
+            return $a['min_qty'] - $b['min_qty'];
+        });
+    }
+
+    if ($edit_index >= 0 && isset($discounts[$edit_index])) {
+        $discounts[$edit_index] = $new_discount;
     } else {
-        $promotions[] = $new_promotion;
+        $discounts[] = $new_discount;
     }
 
-    // Sort by priority
-    usort($promotions, function($a, $b) {
-        return $a['priority'] - $b['priority'];
-    });
-
-    update_option('ms_bxgy_promotions', $promotions);
+    update_option('ms_category_discounts', $discounts);
 }
 
 /**
- * Delete a Buy X Get Y promotion
+ * Delete a category discount
  */
-function ms_delete_bxgy_promotion($index) {
-    $promotions = get_option('ms_bxgy_promotions', []);
-    if (isset($promotions[$index])) {
-        unset($promotions[$index]);
-        $promotions = array_values($promotions); // Reindex
-        update_option('ms_bxgy_promotions', $promotions);
+function ms_delete_category_discount($index) {
+    $discounts = get_option('ms_category_discounts', []);
+    if (isset($discounts[$index])) {
+        unset($discounts[$index]);
+        $discounts = array_values($discounts); // Reindex
+        update_option('ms_category_discounts', $discounts);
     }
 }
 
 /**
- * Apply Buy X Get Y promotions to cart
+ * Apply category discounts to cart
  */
-add_action('woocommerce_cart_calculate_fees', 'ms_apply_bxgy_promotions', 30);
-function ms_apply_bxgy_promotions($cart) {
+add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 20);
+function ms_apply_category_discounts($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
     if (did_action('woocommerce_cart_calculate_fees') >= 2) return;
 
-    $promotions = get_option('ms_bxgy_promotions', []);
-    if (empty($promotions)) return;
+    $discounts = get_option('ms_category_discounts', []);
+    if (empty($discounts)) return;
 
-    // Sort by priority
-    usort($promotions, function($a, $b) {
-        return $a['priority'] - $b['priority'];
-    });
-
-    foreach ($promotions as $promo) {
-        if (!$promo['enabled']) continue;
-
-        // Check if buy requirements are met
-        $qualifying_items = ms_get_qualifying_items($cart, $promo, 'buy');
-        $total_buy_quantity = array_sum(array_column($qualifying_items, 'quantity'));
-
-        if ($total_buy_quantity < $promo['buy_quantity']) {
-            continue; // Not enough items to qualify
+    // Check if BXGY promotion excludes category discounts
+    if (WC()->session && WC()->session->get('ms_bxgy_excludes_category_discount')) {
+        if (current_user_can('manage_options')) {
+            error_log('MS Category Discount: Skipped - BXGY promotion is exclusive');
         }
-
-        // Calculate how many times promotion can be applied
-        $times_applicable = floor($total_buy_quantity / $promo['buy_quantity']);
-        $times_to_apply = min($times_applicable, $promo['max_applications']);
-
-        if ($times_to_apply < 1) continue;
-
-        // Get reward items
-        $reward_items = ms_get_reward_items($cart, $promo, $qualifying_items);
-        
-        if (empty($reward_items)) continue;
-
-        // Calculate discount
-        $total_reward_quantity = $promo['get_quantity'] * $times_to_apply;
-        $discount_amount = ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo);
-
-        if ($discount_amount > 0) {
-            $label = ms_get_bxgy_label($promo, $times_to_apply);
-            $cart->add_fee($label, -abs($discount_amount), true);
-
-            if (current_user_can('manage_options')) {
-                error_log("MS BXGY: Applied {$promo['name']} - Discount: \${$discount_amount}");
-            }
-        }
+        return;
     }
-}
 
-/**
- * Get qualifying items from cart for buy requirements
- */
-function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
-    $qualifying_items = [];
-    $type_key = $context . '_type';
-    $category_key = $context . '_category_id';
-    $product_key = $context . '_product_id';
+    // Group cart items by category
+    $category_totals = [];
+    $category_quantities = [];
+    $category_item_count = [];
 
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         $product_id = $cart_item['product_id'];
-        $quantity = $cart_item['quantity'];
+        $product_categories = wp_get_post_terms($product_id, 'product_cat', ['fields' => 'ids']);
 
-        // Count pieces for Multiple Selection products
+        if (empty($product_categories) || is_wp_error($product_categories)) continue;
+
+        $line_total = $cart_item['line_total'];
+        $line_qty = $cart_item['quantity'];
+
+        // Count pieces/flavors for Multiple Selection products
         $pieces_count = 1;
-        if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
-            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
-        }
-        $total_quantity = $pieces_count * $quantity;
-
-        $qualifies = false;
-
-        if ($promo[$type_key] === 'category') {
-            $product_categories = wp_get_post_terms($product_id, 'product_cat', ['fields' => 'ids']);
-            if (in_array($promo[$category_key], $product_categories)) {
-                $qualifies = true;
-            }
-        } elseif ($promo[$type_key] === 'product') {
-            if ($product_id == $promo[$product_key]) {
-                $qualifies = true;
+        if (isset($cart_item['custom_selection_data']) && is_array($cart_item['custom_selection_data'])) {
+            if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
+                $pieces_count = count($cart_item['custom_selection_data']['flavors']);
             }
         }
 
-        if ($qualifies) {
-            $qualifying_items[] = [
-                'cart_item_key' => $cart_item_key,
-                'product_id' => $product_id,
-                'quantity' => $total_quantity,
-                'price' => $cart_item['data']->get_price(),
-                'line_total' => $cart_item['line_total'],
-            ];
-        }
-    }
+        // Calculate total items (pieces × cart quantity)
+        $total_items = $pieces_count * $line_qty;
 
-    return $qualifying_items;
-}
-
-/**
- * Get reward items based on promotion settings
- */
-function ms_get_reward_items($cart, $promo, $qualifying_items) {
-    $reward_items = [];
-
-    switch ($promo['get_type']) {
-        case 'same':
-            // Reward is the same as purchased items
-            $reward_items = $qualifying_items;
-            break;
-
-        case 'cheapest':
-            // Get cheapest item from qualifying items
-            if (!empty($qualifying_items)) {
-                usort($qualifying_items, function($a, $b) {
-                    return $a['price'] - $b['price'];
-                });
-                $reward_items = [reset($qualifying_items)];
+        foreach ($product_categories as $cat_id) {
+            if (!isset($category_totals[$cat_id])) {
+                $category_totals[$cat_id] = 0;
+                $category_quantities[$cat_id] = 0;
+                $category_item_count[$cat_id] = 0;
             }
-            break;
-
-        case 'category':
-        case 'product':
-            // Get items from cart that match the reward criteria
-            $reward_items = ms_get_qualifying_items($cart, $promo, 'get');
-            break;
-    }
-
-    return $reward_items;
-}
-
-/**
- * Calculate BXGY discount amount
- */
-function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo) {
-    if (empty($reward_items)) return 0;
-
-    // Sort by price ascending (cheapest first for free items)
-    usort($reward_items, function($a, $b) {
-        return $a['price'] - $b['price'];
-    });
-
-    $discount_amount = 0;
-    $remaining_quantity = $total_reward_quantity;
-
-    foreach ($reward_items as $item) {
-        if ($remaining_quantity <= 0) break;
-
-        $qty_to_discount = min($item['quantity'], $remaining_quantity);
-        $item_discount = ($item['price'] * $qty_to_discount);
-
-        // Apply discount percentage
-        if ($promo['discount_type'] === 'percentage') {
-            $item_discount = ($item_discount * $promo['discount_value']) / 100;
+            $category_totals[$cat_id] += $line_total;
+            $category_quantities[$cat_id] += $line_qty;
+            $category_item_count[$cat_id] += $total_items;
         }
-        // For 'free' type, 100% discount is already applied
-
-        $discount_amount += $item_discount;
-        $remaining_quantity -= $qty_to_discount;
     }
 
-    return $discount_amount;
+    // Debug log for admins
+    if (current_user_can('manage_options')) {
+        error_log('MS Discount Debug - Category Counts: ' . print_r($category_item_count, true));
+        error_log('MS Discount Debug - Category Totals: ' . print_r($category_totals, true));
+    }
+
+    // Apply discounts for each category
+    $applied_discounts = [];
+    
+    foreach ($discounts as $index => $discount) {
+        if (!$discount['enabled']) continue;
+
+        $cat_id = $discount['category_id'];
+        if (!isset($category_totals[$cat_id])) {
+            if (current_user_can('manage_options')) {
+                error_log("MS Discount: Category {$cat_id} not found in cart");
+            }
+            continue;
+        }
+
+        $total = $category_totals[$cat_id];
+        $qty = $category_quantities[$cat_id];
+        $item_count = $category_item_count[$cat_id];
+
+        if (current_user_can('manage_options')) {
+            $cat = get_term($cat_id, 'product_cat');
+            error_log("MS Discount: Checking {$cat->name} - Items: {$item_count}, Min Required: {$discount['min_quantity']}, Total: \${$total}");
+        }
+
+        // Check minimum requirements
+        if ($discount['min_quantity'] > 0 && $item_count < $discount['min_quantity']) {
+            if (current_user_can('manage_options')) {
+                error_log("MS Discount: Failed min quantity check ({$item_count} < {$discount['min_quantity']})");
+            }
+            continue;
+        }
+        
+        if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) {
+            if (current_user_can('manage_options')) {
+                error_log("MS Discount: Failed min amount check (\${$total} < \${$discount['min_amount']})");
+            }
+            continue;
+        }
+
+        $discount_amount = 0;
+        $category = get_term($cat_id, 'product_cat');
+        $category_name = $category && !is_wp_error($category) ? $category->name : __('Category', 'woocommerce-multiple-selection');
+
+        // Prevent duplicate discounts for same category
+        if (isset($applied_discounts[$cat_id])) continue;
+
+        switch ($discount['discount_type']) {
+            case 'percentage':
+                $discount_amount = ($total * $discount['discount_value']) / 100;
+                $label = sprintf(
+                    __('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
+                    $category_name,
+                    number_format($discount['discount_value'], 2)
+                );
+                break;
+
+            case 'fixed':
+                $discount_amount = min($discount['discount_value'], $total);
+                $label = sprintf(
+                    __('%s Discount', 'woocommerce-multiple-selection'),
+                    $category_name
+                );
+                break;
+
+            case 'tiered_percentage':
+            case 'tiered_fixed':
+                if (!empty($discount['tiers'])) {
+                    $applicable_tier = null;
+                    foreach ($discount['tiers'] as $tier) {
+                        if ($item_count >= $tier['min_qty']) {
+                            $applicable_tier = $tier;
+                        }
+                    }
+                    
+                    if ($applicable_tier) {
+                        if ($discount['discount_type'] === 'tiered_percentage') {
+                            $discount_amount = ($total * $applicable_tier['value']) / 100;
+                            $label = sprintf(
+                                __('%s Discount (%s%% - %s+ items)', 'woocommerce-multiple-selection'),
+                                $category_name,
+                                number_format($applicable_tier['value'], 2),
+                                $applicable_tier['min_qty']
+                            );
+                        } else {
+                            $discount_amount = min($applicable_tier['value'], $total);
+                            $label = sprintf(
+                                __('%s Discount (%s+ items)', 'woocommerce-multiple-selection'),
+                                $category_name,
+                                $applicable_tier['min_qty']
+                            );
+                        }
+                    }
+                }
+                break;
+        }
+
+        // Apply the discount
+        if ($discount_amount > 0) {
+            if (current_user_can('manage_options')) {
+                error_log("MS Discount: Applying \${$discount_amount} discount for {$category_name}");
+            }
+            $cart->add_fee($label, -abs($discount_amount), true);
+            $applied_discounts[$cat_id] = true;
+        } else {
+            if (current_user_can('manage_options')) {
+                error_log("MS Discount: No discount calculated for {$category_name}");
+            }
+        }
+    }
 }
 
 /**
- * Generate label for BXGY promotion
+ * Enhanced debug output for admins
  */
-function ms_get_bxgy_label($promo, $times_applied) {
-    if ($promo['discount_type'] === 'free') {
-        if ($times_applied > 1) {
-            return sprintf(
-                __('%s (×%d)', 'woocommerce-multiple-selection'),
-                $promo['name'],
-                $times_applied
+function ms_debug_discount_calculation() {
+    if (!current_user_can('manage_options')) return;
+    
+    $discounts = get_option('ms_category_discounts', []);
+    
+    echo '<div style="background:#ffffcc;padding:15px;margin:20px 0;border:2px solid #e74c3c;">';
+    echo '<h4 style="margin-top:0;">🔍 Debug: Category Discount Info (Admin Only)</h4>';
+    
+    // Show configured discounts
+    echo '<strong>Configured Discounts:</strong><br>';
+    if (empty($discounts)) {
+        echo '❌ No discounts configured.<br>';
+    } else {
+        foreach ($discounts as $i => $d) {
+            $cat = get_term($d['category_id'], 'product_cat');
+            echo sprintf(
+                '#%d: <strong>%s</strong> (ID: %d) - Type: %s, Value: %s, Min Qty: %d, Min Amount: $%s, Enabled: %s<br>',
+                $i + 1,
+                $cat ? $cat->name : 'Unknown',
+                $d['category_id'],
+                $d['discount_type'],
+                $d['discount_value'],
+                $d['min_quantity'] ?? 0,
+                $d['min_amount'] ?? 0,
+                $d['enabled'] ? '✅ Yes' : '❌ No'
             );
         }
-        return $promo['name'];
-    } else {
-        return sprintf(
-            __('%s - %s%% off', 'woocommerce-multiple-selection'),
-            $promo['name'],
-            $promo['discount_value']
+    }
+    
+    // Calculate cart category data
+    $category_items = [];
+    echo '<br><strong>Cart Items Analysis:</strong><br>';
+    echo '<table border="1" cellpadding="5" style="border-collapse:collapse;background:#fff;">';
+    echo '<tr><th>Product</th><th>ID</th><th>Categories</th><th>Flavors</th><th>Cart Qty</th><th>Total Items</th><th>Price</th></tr>';
+    
+    foreach (WC()->cart->get_cart() as $item) {
+        $pieces = 1;
+        $flavor_names = [];
+        
+        if (isset($item['custom_selection_data']['flavors']) && is_array($item['custom_selection_data']['flavors'])) {
+            $pieces = count($item['custom_selection_data']['flavors']);
+            $flavor_names = $item['custom_selection_data']['flavors'];
+        }
+        
+        $total_items = $pieces * $item['quantity'];
+        $cats = wp_get_post_terms($item['product_id'], 'product_cat');
+        
+        $cat_display = [];
+        foreach ($cats as $cat) {
+            $cat_display[] = $cat->name . ' (ID: ' . $cat->term_id . ')';
+            
+            if (!isset($category_items[$cat->term_id])) {
+                $category_items[$cat->term_id] = ['name' => $cat->name, 'count' => 0, 'total' => 0];
+            }
+            $category_items[$cat->term_id]['count'] += $total_items;
+            $category_items[$cat->term_id]['total'] += $item['line_total'];
+        }
+        
+        echo '<tr>';
+        echo '<td>' . esc_html($item['data']->get_name()) . '</td>';
+        echo '<td>' . $item['product_id'] . '</td>';
+        echo '<td>' . implode('<br>', $cat_display) . '</td>';
+        echo '<td>' . $pieces . ' (' . implode(', ', array_slice($flavor_names, 0, 2)) . ($pieces > 2 ? '...' : '') . ')</td>';
+        echo '<td>' . $item['quantity'] . '</td>';
+        echo '<td><strong>' . $total_items . '</strong></td>';
+        echo '<td>$' . number_format($item['line_total'], 2) . '</td>';
+        echo '</tr>';
+    }
+    echo '</table>';
+    
+    // Summary by category
+    echo '<br><strong>Category Totals:</strong><br>';
+    foreach ($category_items as $cat_id => $data) {
+        echo sprintf(
+            '📦 <strong>%s</strong> (ID: %d): <strong>%d items</strong>, $%.2f total<br>',
+            $data['name'],
+            $cat_id,
+            $data['count'],
+            $data['total']
         );
     }
+    
+    // Applied fees
+    echo '<br><strong>Applied Cart Fees:</strong><br>';
+    $fees = WC()->cart->get_fees();
+    if (empty($fees)) {
+        echo '❌ No fees/discounts applied<br>';
+    } else {
+        foreach ($fees as $fee) {
+            echo sprintf(
+                '%s: $%.2f<br>',
+                $fee->name,
+                $fee->amount
+            );
+        }
+    }
+    
+    echo '</div>';
 }
 
-/**
- * Display BXGY promotions on cart page
- */
-add_action('woocommerce_before_cart_table', 'ms_display_bxgy_info', 5);
-function ms_display_bxgy_info() {
-    $promotions = get_option('ms_bxgy_promotions', []);
-    if (empty($promotions)) return;
+// Hook the debug function
+add_action('woocommerce_after_cart_table', 'ms_debug_discount_calculation');
 
-    $active_promotions = array_filter($promotions, function($p) {
-        return $p['enabled'];
+/**
+ * Display discount information on cart page
+ */
+add_action('woocommerce_before_cart_table', 'ms_display_category_discount_info');
+function ms_display_category_discount_info() {
+    $discounts = get_option('ms_category_discounts', []);
+    if (empty($discounts)) return;
+
+    $active_discounts = array_filter($discounts, function($d) {
+        return $d['enabled'];
     });
 
-    if (empty($active_promotions)) return;
+    if (empty($active_discounts)) return;
 
-    echo '<div class="woocommerce-info ms-bxgy-info">';
-    echo '<strong>' . esc_html__('🎁 Active Promotions:', 'woocommerce-multiple-selection') . '</strong>';
+    echo '<div class="woocommerce-info ms-category-discount-info">';
+    echo '<strong>' . esc_html__('Available Category Discounts:', 'woocommerce-multiple-selection') . '</strong>';
     echo '<ul style="margin: 10px 0 0 20px; list-style: disc;">';
 
-    foreach ($active_promotions as $promo) {
-        echo '<li><strong>' . esc_html($promo['name']) . '</strong>: ';
+    foreach ($active_discounts as $discount) {
+        $category = get_term($discount['category_id'], 'product_cat');
+        if (!$category || is_wp_error($category)) continue;
+
+        echo '<li>';
         
-        // Buy requirement
-        echo esc_html__('Buy', 'woocommerce-multiple-selection') . ' ' . esc_html($promo['buy_quantity']) . ' ';
-        
-        if ($promo['buy_type'] === 'category') {
-            $cat = get_term($promo['buy_category_id'], 'product_cat');
-            if ($cat && !is_wp_error($cat)) {
-                echo esc_html__('from', 'woocommerce-multiple-selection') . ' <em>' . esc_html($cat->name) . '</em>';
-            }
-        } else {
-            $product = wc_get_product($promo['buy_product_id']);
-            if ($product) {
-                echo '<em>' . esc_html($product->get_name()) . '</em>';
-            }
+        switch ($discount['discount_type']) {
+            case 'percentage':
+                printf(
+                    esc_html__('%s: %s%% off', 'woocommerce-multiple-selection'),
+                    '<strong>' . esc_html($category->name) . '</strong>',
+                    esc_html($discount['discount_value'])
+                );
+                break;
+
+            case 'fixed':
+                printf(
+                    esc_html__('%s: %s off', 'woocommerce-multiple-selection'),
+                    '<strong>' . esc_html($category->name) . '</strong>',
+                    wc_price($discount['discount_value'])
+                );
+                break;
+
+            case 'tiered_percentage':
+            case 'tiered_fixed':
+                if (!empty($discount['tiers'])) {
+                    echo '<strong>' . esc_html($category->name) . '</strong>: ';
+                    $tier_descriptions = [];
+                    foreach ($discount['tiers'] as $tier) {
+                        if ($discount['discount_type'] === 'tiered_percentage') {
+                            $tier_descriptions[] = sprintf(
+                                esc_html__('%s+ items = %s%%', 'woocommerce-multiple-selection'),
+                                esc_html($tier['min_qty']),
+                                esc_html($tier['value'])
+                            );
+                        } else {
+                            $tier_descriptions[] = sprintf(
+                                esc_html__('%s+ items = %s', 'woocommerce-multiple-selection'),
+                                esc_html($tier['min_qty']),
+                                wc_price($tier['value'])
+                            );
+                        }
+                    }
+                    echo implode(', ', $tier_descriptions);
+                }
+                break;
         }
-        
-        echo ', ' . esc_html__('Get', 'woocommerce-multiple-selection') . ' ' . esc_html($promo['get_quantity']) . ' ';
-        
-        // Reward
-        if ($promo['get_type'] === 'same') {
-            echo esc_html__('of the same item', 'woocommerce-multiple-selection');
-        } elseif ($promo['get_type'] === 'cheapest') {
-            echo esc_html__('cheapest item', 'woocommerce-multiple-selection');
-        } elseif ($promo['get_type'] === 'category') {
-            $cat = get_term($promo['get_category_id'], 'product_cat');
-            if ($cat && !is_wp_error($cat)) {
-                echo esc_html__('from', 'woocommerce-multiple-selection') . ' <em>' . esc_html($cat->name) . '</em>';
-            }
-        } else {
-            $product = wc_get_product($promo['get_product_id']);
-            if ($product) {
-                echo '<em>' . esc_html($product->get_name()) . '</em>';
-            }
+
+        // Show requirements with better formatting
+        $requirements = [];
+        if ($discount['min_quantity'] > 0) {
+            $requirements[] = sprintf(
+                esc_html__('Min. %s total items', 'woocommerce-multiple-selection'),
+                '<strong>' . esc_html($discount['min_quantity']) . '</strong>'
+            );
         }
-        
-        // Discount
-        if ($promo['discount_type'] === 'free') {
-            echo ' <strong style="color: #00a32a;">' . esc_html__('FREE', 'woocommerce-multiple-selection') . '</strong>';
-        } else {
-            echo ' ' . esc_html__('at', 'woocommerce-multiple-selection') . ' <strong>' . esc_html($promo['discount_value']) . '%</strong> ' . esc_html__('off', 'woocommerce-multiple-selection');
+        if ($discount['min_amount'] > 0) {
+            $requirements[] = sprintf(
+                esc_html__('Min. %s', 'woocommerce-multiple-selection'),
+                wc_price($discount['min_amount'])
+            );
         }
-        
+        if (!empty($requirements)) {
+            echo ' <em>(' . implode(', ', $requirements) . ')</em>';
+        }
+
         echo '</li>';
     }
 
     echo '</ul>';
+    echo '<p style="margin: 10px 0 0 0; font-size: 0.9em; color: #666;">';
+    echo '<em>' . esc_html__('Note: For multiple selection products, each flavor/variant counts as 1 item.', 'woocommerce-multiple-selection') . '</em>';
+    echo '</p>';
     echo '</div>';
 }
 
 /**
- * Add BXGY CSS
+ * Add discount details to order meta (for records)
  */
-add_action('wp_head', 'ms_bxgy_frontend_styles');
-function ms_bxgy_frontend_styles() {
-    ?>
-    <style>
-        .ms-bxgy-info {
-            margin-bottom: 20px;
-            padding: 15px;
-            border-left: 4px solid #00a32a;
-            background: #f0f9ff;
-        }
-    </style>
-    <?php
-}
+add_action('woocommerce_checkout_create_order', 'ms_save_category_discount_to_order', 10, 2);
+function ms_save_category_discount_to_order($order, $data) {
+    $discounts = get_option('ms_category_discounts', []);
+    if (empty($discounts)) return;
 
-/**
- * Save BXGY promotions to order meta
- */
-add_action('woocommerce_checkout_create_order', 'ms_save_bxgy_to_order', 10, 2);
-function ms_save_bxgy_to_order($order, $data) {
-    $applied_promotions = [];
+    $applied_discounts = [];
     
     foreach (WC()->cart->get_fees() as $fee) {
-        if ($fee->amount < 0 && strpos($fee->name, 'Buy') !== false) {
-            $applied_promotions[] = [
+        if ($fee->amount < 0) { // It's a discount
+            $applied_discounts[] = [
                 'name' => $fee->name,
                 'amount' => abs($fee->amount)
             ];
         }
     }
 
-    if (!empty($applied_promotions)) {
-        $order->update_meta_data('_ms_bxgy_promotions_applied', $applied_promotions);
+    if (!empty($applied_discounts)) {
+        $order->update_meta_data('_ms_category_discounts_applied', $applied_discounts);
     }
 }
 
 /**
- * Display BXGY in admin order
+ * Display applied discounts in admin order details
  */
-add_action('woocommerce_admin_order_data_after_order_details', 'ms_display_bxgy_in_admin_order');
-function ms_display_bxgy_in_admin_order($order) {
-    $applied_promotions = $order->get_meta('_ms_bxgy_promotions_applied');
+add_action('woocommerce_admin_order_data_after_order_details', 'ms_display_category_discount_in_admin_order');
+function ms_display_category_discount_in_admin_order($order) {
+    $applied_discounts = $order->get_meta('_ms_category_discounts_applied');
     
-    if (empty($applied_promotions) || !is_array($applied_promotions)) return;
+    if (empty($applied_discounts) || !is_array($applied_discounts)) return;
 
     echo '<div class="order_data_column" style="clear:both; padding-top: 13px;">';
-    echo '<h3>' . esc_html__('Buy X Get Y Promotions Applied', 'woocommerce-multiple-selection') . '</h3>';
+    echo '<h3>' . esc_html__('Category Discounts Applied', 'woocommerce-multiple-selection') . '</h3>';
     echo '<ul style="list-style: disc; margin-left: 20px;">';
     
-    foreach ($applied_promotions as $promo) {
+    foreach ($applied_discounts as $discount) {
         echo '<li>';
-        echo '<strong>' . esc_html($promo['name']) . '</strong>: ';
-        echo wc_price($promo['amount']);
+        echo '<strong>' . esc_html($discount['name']) . '</strong>: ';
+        echo wc_price($discount['amount']);
         echo '</li>';
     }
     
     echo '</ul>';
     echo '</div>';
 }
+
+/**
+ * Add shortcode to display category discount rules
+ */
+add_shortcode('ms_category_discounts', 'ms_category_discounts_shortcode');
+function ms_category_discounts_shortcode($atts) {
+    $atts = shortcode_atts([
+        'category' => '', // Optional: filter by category slug
+        'show_inactive' => 'no'
+    ], $atts);
+
+    $discounts = get_option('ms_category_discounts', []);
+    if (empty($discounts)) {
+        return '<p>' . esc_html__('No discounts available at this time.', 'woocommerce-multiple-selection') . '</p>';
+    }
+
+    $output = '<div class="ms-category-discounts-list">';
+    $output .= '<h3>' . esc_html__('Category Discounts', 'woocommerce-multiple-selection') . '</h3>';
+    $output .= '<ul class="ms-discount-items">';
+
+    foreach ($discounts as $discount) {
+        if (!$discount['enabled'] && $atts['show_inactive'] !== 'yes') continue;
+
+        $category = get_term($discount['category_id'], 'product_cat');
+        if (!$category || is_wp_error($category)) continue;
+
+        // Filter by category if specified
+        if (!empty($atts['category']) && $category->slug !== $atts['category']) continue;
+
+        $output .= '<li class="ms-discount-item">';
+        $output .= '<strong>' . esc_html($category->name) . '</strong>: ';
+
+        switch ($discount['discount_type']) {
+            case 'percentage':
+                $output .= sprintf(
+                    esc_html__('Get %s%% off', 'woocommerce-multiple-selection'),
+                    esc_html($discount['discount_value'])
+                );
+                break;
+
+            case 'fixed':
+                $output .= sprintf(
+                    esc_html__('Get %s off', 'woocommerce-multiple-selection'),
+                    wc_price($discount['discount_value'])
+                );
+                break;
+
+            case 'tiered_percentage':
+            case 'tiered_fixed':
+                if (!empty($discount['tiers'])) {
+                    $output .= '<ul class="ms-tier-list">';
+                    foreach ($discount['tiers'] as $tier) {
+                        $output .= '<li>';
+                        if ($discount['discount_type'] === 'tiered_percentage') {
+                            $output .= sprintf(
+                                esc_html__('%s+ items: %s%% off', 'woocommerce-multiple-selection'),
+                                esc_html($tier['min_qty']),
+                                esc_html($tier['value'])
+                            );
+                        } else {
+                            $output .= sprintf(
+                                esc_html__('%s+ items: %s off', 'woocommerce-multiple-selection'),
+                                esc_html($tier['min_qty']),
+                                wc_price($tier['value'])
+                            );
+                        }
+                        $output .= '</li>';
+                    }
+                    $output .= '</ul>';
+                }
+                break;
+        }
+
+        $output .= '</li>';
+    }
+
+    $output .= '</ul>';
+    $output .= '</div>';
+
+    return $output;
+}
+
+/**
+ * Add CSS for frontend discount display
+ */
+add_action('wp_head', 'ms_category_discount_frontend_styles');
+function ms_category_discount_frontend_styles() {
+    ?>
+    <style>
+        .ms-category-discount-info {
+            margin-bottom: 20px;
+            padding: 15px;
+            border-left: 4px solid #2271b1;
+        }
+        .ms-category-discounts-list {
+            background: #f7f7f7;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .ms-discount-items {
+            list-style: none;
+            padding: 0;
+            margin: 15px 0 0 0;
+        }
+        .ms-discount-item {
+            padding: 10px;
+            margin-bottom: 10px;
+            background: #fff;
+            border-left: 3px solid #2271b1;
+        }
+        .ms-tier-list {
+            list-style: none;
+            padding-left: 20px;
+            margin-top: 5px;
+        }
+        .ms-tier-list li {
+            padding: 3px 0;
+            color: #666;
+        }
+    </style>
+    <?php
+}
+
+/**
+ * REST API endpoint to get active discounts (for external apps)
+ */
+add_action('rest_api_init', function() {
+    register_rest_route('ms/v1', '/category-discounts', [
+        'methods' => 'GET',
+        'callback' => 'ms_get_category_discounts_api',
+        'permission_callback' => '__return_true'
+    ]);
+});
+
+function ms_get_category_discounts_api($request) {
+    $discounts = get_option('ms_category_discounts', []);
+    $active_discounts = [];
+
+    foreach ($discounts as $discount) {
+        if (!$discount['enabled']) continue;
+
+        $category = get_term($discount['category_id'], 'product_cat');
+        if (!$category || is_wp_error($category)) continue;
+
+        $active_discounts[] = [
+            'category_id' => $discount['category_id'],
+            'category_name' => $category->name,
+            'category_slug' => $category->slug,
+            'discount_type' => $discount['discount_type'],
+            'discount_value' => $discount['discount_value'],
+            'tiers' => $discount['tiers'] ?? [],
+            'min_quantity' => $discount['min_quantity'] ?? 0,
+            'min_amount' => $discount['min_amount'] ?? 0
+        ];
+    }
+
+    return rest_ensure_response([
+        'success' => true,
+        'discounts' => $active_discounts
+    ]);
+}
+
+/**
+ * Add discount calculation helper function for other plugins
+ */
+function ms_calculate_category_discount($category_id, $total, $quantity) {
+    $discounts = get_option('ms_category_discounts', []);
+    
+    foreach ($discounts as $discount) {
+        if (!$discount['enabled']) continue;
+        if ($discount['category_id'] != $category_id) continue;
+
+        // Check minimum requirements
+        if ($discount['min_quantity'] > 0 && $quantity < $discount['min_quantity']) continue;
+        if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) continue;
+
+        switch ($discount['discount_type']) {
+            case 'percentage':
+                return ($total * $discount['discount_value']) / 100;
+
+            case 'fixed':
+                return min($discount['discount_value'], $total);
+
+            case 'tiered_percentage':
+            case 'tiered_fixed':
+                if (!empty($discount['tiers'])) {
+                    $applicable_tier = null;
+                    foreach ($discount['tiers'] as $tier) {
+                        if ($quantity >= $tier['min_qty']) {
+                            $applicable_tier = $tier;
+                        }
+                    }
+                    
+                    if ($applicable_tier) {
+                        if ($discount['discount_type'] === 'tiered_percentage') {
+                            return ($total * $applicable_tier['value']) / 100;
+                        } else {
+                            return min($applicable_tier['value'], $total);
+                        }
+                    }
+                }
+                break;
+        }
+    }
+
+    return 0;
+}
+
+/**
+ * Export category discounts to CSV
+ */
+add_action('admin_post_ms_export_category_discounts', 'ms_export_category_discounts_csv');
+function ms_export_category_discounts_csv() {
+    if (!current_user_can('manage_woocommerce')) {
+        wp_die(__('You do not have permission to export discounts.'));
+    }
+
+    check_admin_referer('ms_export_discounts', 'nonce');
+
+    $discounts = get_option('ms_category_discounts', []);
+    
+    header('Content-Type: text/csv');
+    header('Content-Disposition: attachment; filename="category-discounts-' . date('Y-m-d') . '.csv"');
+    
+    $output = fopen('php://output', 'w');
+    
+    fputcsv($output, [
+        'Category ID',
+        'Category Name',
+        'Discount Type',
+        'Discount Value',
+        'Min Quantity',
+        'Min Amount',
+        'Status',
+        'Tiers'
+    ]);
+
+    foreach ($discounts as $discount) {
+        $category = get_term($discount['category_id'], 'product_cat');
+        $category_name = $category && !is_wp_error($category) ? $category->name : 'N/A';
+        
+        $tiers_str = '';
+        if (!empty($discount['tiers'])) {
+            $tier_parts = [];
+            foreach ($discount['tiers'] as $tier) {
+                $tier_parts[] = $tier['min_qty'] . ':' . $tier['value'];
+            }
+            $tiers_str = implode('|', $tier_parts);
+        }
+
+        fputcsv($output, [
+            $discount['category_id'],
+            $category_name,
+            $discount['discount_type'],
+            $discount['discount_value'] ?? '',
+            $discount['min_quantity'] ?? 0,
+            $discount['min_amount'] ?? 0,
+            $discount['enabled'] ? 'Active' : 'Inactive',
+            $tiers_str
+        ]);
+    }
+
+    fclose($output);
+    exit;
+}
+
+/**
+ * Add export button to admin page
+ */
+add_action('admin_init', function() {
+    if (isset($_GET['page']) && $_GET['page'] === 'ms-category-discounts') {
+        add_action('admin_notices', function() {
+            $export_url = wp_nonce_url(
+                admin_url('admin-post.php?action=ms_export_category_discounts'),
+                'ms_export_discounts',
+                'nonce'
+            );
+            ?>
+            <div class="notice notice-info" style="display: flex; align-items: center; justify-content: space-between;">
+                <p><?php esc_html_e('You can export all discount rules to CSV for backup or analysis.', 'woocommerce-multiple-selection'); ?></p>
+                <a href="<?php echo esc_url($export_url); ?>" class="button button-secondary">
+                    <?php esc_html_e('Export to CSV', 'woocommerce-multiple-selection'); ?>
+                </a>
+            </div>
+            <?php
+        });
+    }
+});
