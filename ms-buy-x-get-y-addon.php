@@ -668,8 +668,10 @@ function ms_apply_bxgy_combined($cart, $promo) {
         return 0; // Not enough items to qualify
     }
 
-    // Calculate how many times promotion can be applied (NO LIMIT!)
-    $times_to_apply = floor($total_buy_quantity / $promo['buy_quantity']);
+    // Calculate how many times promotion can be applied
+    // CRITICAL FIX: Divide by TOTAL items per cycle (buy + get), not just buy!
+    $items_per_application = $promo['buy_quantity'] + $promo['get_quantity'];
+    $times_to_apply = floor($total_buy_quantity / $items_per_application);
 
     if ($times_to_apply < 1) return 0;
 
@@ -743,8 +745,10 @@ function ms_apply_bxgy_per_line($cart, $promo) {
             continue; // This line doesn't qualify
         }
 
-        // Calculate applications for this line (NO LIMIT!)
-        $line_applications = floor($total_quantity / $promo['buy_quantity']);
+        // Calculate applications for this line
+        // CRITICAL FIX: Divide by TOTAL items per cycle (buy + get), not just buy!
+        $items_per_application = $promo['buy_quantity'] + $promo['get_quantity'];
+        $line_applications = floor($total_quantity / $items_per_application);
 
         if ($line_applications < 1) continue;
 
