@@ -602,6 +602,55 @@ function ms_apply_category_discounts($cart) {
     }
 }
 
+// Add this at the end of ms-category-discount.php for debugging
+
+add_action('woocommerce_after_cart_table', 'ms_debug_category_discount');
+function ms_debug_category_discount() {
+    if (!current_user_can('manage_options')) return; // Only for admins
+    
+    $discounts = get_option('ms_category_discounts', []);
+    
+    echo '<div style="background: #f0f0f0; padding: 15px; margin: 20px 0; border: 2px solid #333;">';
+    echo '<h4>🔍 Debug: Category Discount Info (Admin Only)</h4>';
+    
+    // Show configured discounts
+    echo '<strong>Configured Discounts:</strong><br>';
+    if (empty($discounts)) {
+        echo 'No discounts configured.<br>';
+    } else {
+        foreach ($discounts as $i => $d) {
+            $cat = get_term($d['category_id'], 'product_cat');
+            echo sprintf(
+                '#%d: Category %s (ID: %d) - Type: %s, Value: %s, Min Qty: %d, Enabled: %s<br>',
+                $i + 1,
+                $cat ? $cat->name : 'Unknown',
+                $d['category_id'],
+                $d['discount_type'],
+                $d['discount_value'],
+                $d['min_quantity'] ?? 0,
+                $d['enabled'] ? 'Yes' : 'No'
+            );
+        }
+    }
+    
+    echo '<br><strong>Cart Items Categories:</strong><br>';
+    foreach (WC()->cart->get_cart() as $item) {
+        $cats = wp_get_post_terms($item['product_id'], 'product_cat', ['fields' => 'all']);
+        echo sprintf(
+            'Product: %s (ID: %d) - Categories: ',
+            $item['data']->get_name(),
+            $item['product_id']
+        );
+        if (empty($cats) || is_wp_error($cats)) {
+            echo 'NONE<br>';
+        } else {
+            echo implode(', ', array_map(function($c) { return $c->name . ' (ID: ' . $c->term_id . ')'; }, $cats)) . '<br>';
+        }
+    }
+    
+    echo '</div>';
+}
+
 /**
  * Display discount information on cart page
  */
