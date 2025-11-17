@@ -2,9 +2,6 @@
 /**
  * Category-based Discount System for Multiple Selection Products
  * Allows setting discounts for specific product categories with flexible discount types
- * 
- * @package WooCommerce_Multiple_Selection
- * @version 1.0.0
  */
 
 if (!defined('ABSPATH')) exit;
