@@ -498,7 +498,7 @@ function ms_delete_category_discount($index) {
 /**
  * Apply category discounts to cart
  */
-add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 20);
+add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 99);
 function ms_apply_category_discounts($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
 
