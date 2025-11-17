@@ -3,6 +3,8 @@
  * Category-based Discount System for Multiple Selection Products
  * Allows setting discounts for specific product categories with flexible discount types
  * 
+ * @package WooCommerce_Multiple_Selection
+ * @version 1.0.0
  */
 
 if (!defined('ABSPATH')) exit;
@@ -663,7 +665,6 @@ function ms_apply_category_discounts($cart) {
 /**
  * Enhanced debug output for admins
  */
-add_action('woocommerce_after_cart_table', 'ms_debug_discount_calculation');
 function ms_debug_discount_calculation() {
     if (!current_user_can('manage_options')) return;
     
@@ -729,8 +730,9 @@ function ms_debug_discount_calculation() {
         echo '<td>' . $pieces . ' (' . implode(', ', array_slice($flavor_names, 0, 2)) . ($pieces > 2 ? '...' : '') . ')</td>';
         echo '<td>' . $item['quantity'] . '</td>';
         echo '<td><strong>' . $total_items . '</strong></td>';
-        echo '<td>
-
+        echo '<td>' . wc_price($item['line_total']) . '</td>';
+        echo '</tr>';
+    }
 /**
  * Display discount information on cart page
  */
@@ -824,6 +826,9 @@ function ms_display_category_discount_info() {
     echo '</p>';
     echo '</div>';
 }
+
+// Hook the debug function
+add_action('woocommerce_after_cart_table', 'ms_debug_discount_calculation');
 
 /**
  * Add discount details to order meta (for records)
