@@ -74,6 +74,7 @@ function ms_category_discount_page() {
                         <th><?php esc_html_e('Discount Value', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Min. Quantity', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Min. Amount', 'woocommerce-multiple-selection'); ?></th>
+                        <th><?php esc_html_e('Cycling', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Status', 'woocommerce-multiple-selection'); ?></th>
                         <th><?php esc_html_e('Actions', 'woocommerce-multiple-selection'); ?></th>
                     </tr>
@@ -110,6 +111,15 @@ function ms_category_discount_page() {
                             </td>
                             <td><?php echo esc_html($discount['min_quantity'] ?? 0); ?></td>
                             <td><?php echo $discount['min_amount'] ? wc_price($discount['min_amount']) : '—'; ?></td>
+                            <td>
+                                <?php 
+                                $enable_cycling = isset($discount['enable_cycling']) ? $discount['enable_cycling'] : true;
+                                if ($enable_cycling) : ?>
+                                    <span style="color: #00a32a;">✓ <?php esc_html_e('Yes', 'woocommerce-multiple-selection'); ?></span>
+                                <?php else : ?>
+                                    <span style="color: #999;">✗ <?php esc_html_e('No', 'woocommerce-multiple-selection'); ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td>
                                 <?php if ($discount['enabled']) : ?>
                                     <span class="ms-status-badge ms-status-active"><?php esc_html_e('Active', 'woocommerce-multiple-selection'); ?></span>
@@ -264,6 +274,23 @@ function ms_category_discount_page() {
                             <p class="description"><?php esc_html_e('Uncheck to temporarily disable this discount without deleting it.', 'woocommerce-multiple-selection'); ?></p>
                         </td>
                     </tr>
+
+                    <tr>
+                        <th scope="row">
+                            <label for="enable_cycling"><?php esc_html_e('Enable Cycling/Repeating', 'woocommerce-multiple-selection'); ?></label>
+                        </th>
+                        <td>
+                            <label>
+                                <input type="checkbox" name="enable_cycling" id="enable_cycling" value="1" checked>
+                                <?php esc_html_e('Enable repeating discount for multiple quantity thresholds', 'woocommerce-multiple-selection'); ?>
+                            </label>
+                            <p class="description">
+                                <?php esc_html_e('Example: Min qty 4 = 10% off. With 11 items in cart, 2 cycles apply (8 items eligible) = 10% × 2 cycles discount.', 'woocommerce-multiple-selection'); ?>
+                                <br>
+                                <strong><?php esc_html_e('Note:', 'woocommerce-multiple-selection'); ?></strong> <?php esc_html_e('This multiplies the discount based on how many times the minimum quantity threshold is met.', 'woocommerce-multiple-selection'); ?>
+                            </p>
+                        </td>
+                    </tr>
                 </table>
 
                 <?php submit_button(__('Save Discount Rule', 'woocommerce-multiple-selection'), 'primary', 'submit', false); ?>
@@ -404,6 +431,7 @@ function ms_category_discount_page() {
             $('#min_quantity').val(discount.min_quantity || 0);
             $('#min_amount').val(discount.min_amount || 0);
             $('#enabled').prop('checked', discount.enabled);
+            $('#enable_cycling').prop('checked', discount.enable_cycling !== false);
 
             // Handle tiers if present
             if (discount.tiers && discount.tiers.length > 0) {
@@ -466,6 +494,7 @@ function ms_save_category_discounts($post_data) {
         'min_quantity' => isset($post_data['min_quantity']) ? (int)$post_data['min_quantity'] : 0,
         'min_amount' => isset($post_data['min_amount']) ? (float)$post_data['min_amount'] : 0,
         'enabled' => isset($post_data['enabled']) && $post_data['enabled'] === '1',
+        'enable_cycling' => isset($post_data['enable_cycling']) && $post_data['enable_cycling'] === '1',
         'tiers' => []
     ];
 
@@ -646,14 +675,68 @@ function ms_apply_category_discounts($cart) {
         switch ($discount['discount_type']) {
 
             case 'percentage':
-                $discount_amount = ($total * $discount['discount_value']) / 100;
-                $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
-                    $category_name, number_format($discount['discount_value'], 2));
+                // Check if cycling is enabled for this discount
+                $enable_cycling = isset($discount['enable_cycling']) ? $discount['enable_cycling'] : true;
+                
+                if ($enable_cycling && $discount['min_quantity'] > 0) {
+                    // Calculate how many cycles of the minimum quantity
+                    $cycles = floor($item_count / $discount['min_quantity']);
+                    
+                    if ($cycles > 0) {
+                        // Apply discount for each complete cycle
+                        $discount_amount = ($total * $discount['discount_value']) / 100;
+                        
+                        // Multiply by number of cycles
+                        $discount_amount = $discount_amount * $cycles;
+                        
+                        if ($cycles > 1) {
+                            $label = sprintf(__('%s Discount (%s%% × %d cycles)', 'woocommerce-multiple-selection'),
+                                $category_name, number_format($discount['discount_value'], 2), $cycles);
+                        } else {
+                            $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
+                                $category_name, number_format($discount['discount_value'], 2));
+                        }
+                    } else {
+                        $discount_amount = ($total * $discount['discount_value']) / 100;
+                        $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
+                            $category_name, number_format($discount['discount_value'], 2));
+                    }
+                } else {
+                    // No cycling - just apply discount once
+                    $discount_amount = ($total * $discount['discount_value']) / 100;
+                    $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
+                        $category_name, number_format($discount['discount_value'], 2));
+                }
                 break;
 
             case 'fixed':
-                $discount_amount = min($discount['discount_value'], $total);
-                $label = sprintf(__('%s Discount', 'woocommerce-multiple-selection'), $category_name);
+                // Check if cycling is enabled for this discount
+                $enable_cycling = isset($discount['enable_cycling']) ? $discount['enable_cycling'] : true;
+                
+                if ($enable_cycling && $discount['min_quantity'] > 0) {
+                    // Calculate how many cycles of the minimum quantity
+                    $cycles = floor($item_count / $discount['min_quantity']);
+                    
+                    if ($cycles > 0) {
+                        // Apply fixed discount for each complete cycle
+                        $discount_amount = $discount['discount_value'] * $cycles;
+                        $discount_amount = min($discount_amount, $total); // Can't exceed cart total
+                        
+                        if ($cycles > 1) {
+                            $label = sprintf(__('%s Discount (%s × %d cycles)', 'woocommerce-multiple-selection'),
+                                $category_name, wc_price($discount['discount_value']), $cycles);
+                        } else {
+                            $label = sprintf(__('%s Discount', 'woocommerce-multiple-selection'), $category_name);
+                        }
+                    } else {
+                        $discount_amount = min($discount['discount_value'], $total);
+                        $label = sprintf(__('%s Discount', 'woocommerce-multiple-selection'), $category_name);
+                    }
+                } else {
+                    // No cycling - just apply discount once
+                    $discount_amount = min($discount['discount_value'], $total);
+                    $label = sprintf(__('%s Discount', 'woocommerce-multiple-selection'), $category_name);
+                }
                 break;
 
             case 'tiered_percentage':
@@ -668,21 +751,57 @@ function ms_apply_category_discounts($cart) {
                     }
 
                     if ($selected_tier) {
+                        // Check if cycling is enabled for this discount
+                        $enable_cycling = isset($discount['enable_cycling']) ? $discount['enable_cycling'] : true;
+                        
+                        // Calculate cycles based on the selected tier's minimum quantity
+                        $cycles = $enable_cycling ? floor($item_count / $selected_tier['min_qty']) : 1;
+                        
                         if ($discount['discount_type'] === 'tiered_percentage') {
                             $discount_amount = ($total * $selected_tier['value']) / 100;
-                            $label = sprintf(__('%s Discount (%s%% - %s+ items)',
-                                'woocommerce-multiple-selection'),
-                                $category_name,
-                                number_format($selected_tier['value'], 2),
-                                $selected_tier['min_qty']
-                            );
+                            
+                            // Multiply by cycles if enabled
+                            if ($enable_cycling && $cycles > 1) {
+                                $discount_amount = $discount_amount * $cycles;
+                                $label = sprintf(__('%s Discount (%s%% × %d cycles - %s+ items)',
+                                    'woocommerce-multiple-selection'),
+                                    $category_name,
+                                    number_format($selected_tier['value'], 2),
+                                    $cycles,
+                                    $selected_tier['min_qty']
+                                );
+                            } else {
+                                $label = sprintf(__('%s Discount (%s%% - %s+ items)',
+                                    'woocommerce-multiple-selection'),
+                                    $category_name,
+                                    number_format($selected_tier['value'], 2),
+                                    $selected_tier['min_qty']
+                                );
+                            }
                         } else {
-                            $discount_amount = min($selected_tier['value'], $total);
-                            $label = sprintf(__('%s Discount (%s+ items)',
-                                'woocommerce-multiple-selection'),
-                                $category_name,
-                                $selected_tier['min_qty']
-                            );
+                            $discount_amount = $selected_tier['value'];
+                            
+                            if ($enable_cycling && $cycles > 1) {
+                                $discount_amount = $discount_amount * $cycles;
+                            }
+                            
+                            $discount_amount = min($discount_amount, $total);
+                            
+                            if ($enable_cycling && $cycles > 1) {
+                                $label = sprintf(__('%s Discount (%s × %d cycles - %s+ items)',
+                                    'woocommerce-multiple-selection'),
+                                    $category_name,
+                                    wc_price($selected_tier['value']),
+                                    $cycles,
+                                    $selected_tier['min_qty']
+                                );
+                            } else {
+                                $label = sprintf(__('%s Discount (%s+ items)',
+                                    'woocommerce-multiple-selection'),
+                                    $category_name,
+                                    $selected_tier['min_qty']
+                                );
+                            }
                         }
                     }
                 }
@@ -695,9 +814,10 @@ function ms_apply_category_discounts($cart) {
             
             if (current_user_can('manage_options')) {
                 error_log(sprintf(
-                    'MS Category Discount Applied: %s | Category: %s | Amount: $%.2f',
+                    'MS Category Discount Applied: %s | Category: %s | Items: %d | Amount: $%.2f',
                     $label,
                     $category_name,
+                    $item_count,
                     $discount_amount
                 ));
             }
