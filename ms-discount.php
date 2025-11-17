@@ -505,24 +505,27 @@ function ms_apply_category_discounts($cart) {
 
     /*
     |--------------------------------------------------------------------------
-    |   MUTUAL EXCLUSION RULES MUST RUN FIRST
-    |   (before any category discount logic runs)
+    |   MUTUAL EXCLUSION RULES — MUST RUN FIRST
+    |--------------------------------------------------------------------------
+    |   ✔ If BXGY applied → skip category discounts  
+    |   ✔ If coupon applied → skip category discounts  
+    |   ✔ Category discount does NOT block BXGY  
     |--------------------------------------------------------------------------
     */
 
-    // If BXGY applied → completely skip category discounts
+    // Skip category discount if BXGY triggered
     if (WC()->session->get('ms_force_disable_category_discounts') === true) {
         return;
     }
 
-    // If a WooCommerce coupon is applied → skip category discounts
+    // Skip category discount if ANY WooCommerce coupon is applied
     if (!empty(WC()->cart->get_applied_coupons())) {
         return;
     }
 
     /*
     |--------------------------------------------------------------------------
-    |   Continue Category Discount Logic Normally
+    |   Continue Category Discount Logic
     |--------------------------------------------------------------------------
     */
 
@@ -545,12 +548,11 @@ function ms_apply_category_discounts($cart) {
 
         // Count pieces/flavors for Multiple Selection products
         $pieces_count = 1;
-        if (isset($cart_item['custom_selection_data']['flavors']) 
-            && is_array($cart_item['custom_selection_data']['flavors'])) {
+        if (!empty($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
             $pieces_count = count($cart_item['custom_selection_data']['flavors']);
         }
 
-        // Calculate total items (pieces × cart quantity)
+        // Total items = flavors × quantity
         $total_items = $pieces_count * $line_qty;
 
         foreach ($product_categories as $cat_id) {
@@ -559,46 +561,44 @@ function ms_apply_category_discounts($cart) {
                 $category_quantities[$cat_id] = 0;
                 $category_item_count[$cat_id] = 0;
             }
+
             $category_totals[$cat_id] += $line_total;
             $category_quantities[$cat_id] += $line_qty;
             $category_item_count[$cat_id] += $total_items;
         }
     }
 
-    if (current_user_can('manage_options')) {
-        error_log('MS Discount Debug - Category Counts: ' . print_r($category_item_count, true));
-        error_log('MS Discount Debug - Category Totals: ' . print_r($category_totals, true));
-    }
-
-    // Apply discounts for each category
+    // Apply category discounts
     $applied_discounts = [];
-    
+
     foreach ($discounts as $index => $discount) {
         if (!$discount['enabled']) continue;
 
         $cat_id = $discount['category_id'];
+
         if (!isset($category_totals[$cat_id])) continue;
 
         $total = $category_totals[$cat_id];
         $qty = $category_quantities[$cat_id];
         $item_count = $category_item_count[$cat_id];
 
+        // Check minimum qty/amount
         if ($discount['min_quantity'] > 0 && $item_count < $discount['min_quantity']) continue;
         if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) continue;
 
-        $discount_amount = 0;
-        $category = get_term($cat_id, 'product_cat');
-        $category_name = $category && !is_wp_error($category) ? $category->name : __('Category', 'woocommerce-multiple-selection');
-
+        // Prevent duplicate per category
         if (isset($applied_discounts[$cat_id])) continue;
 
+        $discount_amount = 0;
+        $category = get_term($cat_id, 'product_cat');
+        $category_name = $category ? $category->name : __('Category', 'woocommerce-multiple-selection');
+
         switch ($discount['discount_type']) {
+
             case 'percentage':
                 $discount_amount = ($total * $discount['discount_value']) / 100;
                 $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
-                    $category_name,
-                    number_format($discount['discount_value'], 2)
-                );
+                    $category_name, number_format($discount['discount_value'], 2));
                 break;
 
             case 'fixed':
@@ -609,29 +609,29 @@ function ms_apply_category_discounts($cart) {
             case 'tiered_percentage':
             case 'tiered_fixed':
                 if (!empty($discount['tiers'])) {
-                    $applicable_tier = null;
+                    $selected_tier = null;
 
                     foreach ($discount['tiers'] as $tier) {
                         if ($item_count >= $tier['min_qty']) {
-                            $applicable_tier = $tier;
+                            $selected_tier = $tier;
                         }
                     }
 
-                    if ($applicable_tier) {
+                    if ($selected_tier) {
                         if ($discount['discount_type'] === 'tiered_percentage') {
-                            $discount_amount = ($total * $applicable_tier['value']) / 100;
-                            $label = sprintf(
-                                __('%s Discount (%s%% - %s+ items)', 'woocommerce-multiple-selection'),
+                            $discount_amount = ($total * $selected_tier['value']) / 100;
+                            $label = sprintf(__('%s Discount (%s%% - %s+ items)',
+                                'woocommerce-multiple-selection'),
                                 $category_name,
-                                number_format($applicable_tier['value'], 2),
-                                $applicable_tier['min_qty']
+                                number_format($selected_tier['value'], 2),
+                                $selected_tier['min_qty']
                             );
                         } else {
-                            $discount_amount = min($applicable_tier['value'], $total);
-                            $label = sprintf(
-                                __('%s Discount (%s+ items)', 'woocommerce-multiple-selection'),
+                            $discount_amount = min($selected_tier['value'], $total);
+                            $label = sprintf(__('%s Discount (%s+ items)',
+                                'woocommerce-multiple-selection'),
                                 $category_name,
-                                $applicable_tier['min_qty']
+                                $selected_tier['min_qty']
                             );
                         }
                     }

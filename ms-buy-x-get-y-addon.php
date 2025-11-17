@@ -666,7 +666,13 @@ function ms_apply_bxgy_promotions($cart) {
     */
 
     // BXGY applied → remove category discounts entirely
-    WC()->session->set('ms_force_disable_category_discounts', $bxgy_applied ? true : false);
+    if ($bxgy_applied) {
+        WC()->session->set('ms_force_disable_category_discounts', true);
+    } else {
+        WC()->session->set('ms_force_disable_category_discounts', false);
+    }
+
+
 
     if ($bxgy_applied) {
 
