@@ -503,6 +503,29 @@ function ms_apply_category_discounts($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
     if (did_action('woocommerce_cart_calculate_fees') >= 2) return;
 
+    /*
+    |--------------------------------------------------------------------------
+    |   MUTUAL EXCLUSION RULES MUST RUN FIRST
+    |   (before any category discount logic runs)
+    |--------------------------------------------------------------------------
+    */
+
+    // If BXGY applied → completely skip category discounts
+    if (WC()->session->get('ms_force_disable_category_discounts') === true) {
+        return;
+    }
+
+    // If a WooCommerce coupon is applied → skip category discounts
+    if (!empty(WC()->cart->get_applied_coupons())) {
+        return;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    |   Continue Category Discount Logic Normally
+    |--------------------------------------------------------------------------
+    */
+
     $discounts = get_option('ms_category_discounts', []);
     if (empty($discounts)) return;
 
@@ -522,10 +545,9 @@ function ms_apply_category_discounts($cart) {
 
         // Count pieces/flavors for Multiple Selection products
         $pieces_count = 1;
-        if (isset($cart_item['custom_selection_data']) && is_array($cart_item['custom_selection_data'])) {
-            if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
-                $pieces_count = count($cart_item['custom_selection_data']['flavors']);
-            }
+        if (isset($cart_item['custom_selection_data']['flavors']) 
+            && is_array($cart_item['custom_selection_data']['flavors'])) {
+            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
         }
 
         // Calculate total items (pieces × cart quantity)
@@ -543,7 +565,6 @@ function ms_apply_category_discounts($cart) {
         }
     }
 
-    // Debug log for admins
     if (current_user_can('manage_options')) {
         error_log('MS Discount Debug - Category Counts: ' . print_r($category_item_count, true));
         error_log('MS Discount Debug - Category Totals: ' . print_r($category_totals, true));
@@ -556,49 +577,25 @@ function ms_apply_category_discounts($cart) {
         if (!$discount['enabled']) continue;
 
         $cat_id = $discount['category_id'];
-        if (!isset($category_totals[$cat_id])) {
-            if (current_user_can('manage_options')) {
-                error_log("MS Discount: Category {$cat_id} not found in cart");
-            }
-            continue;
-        }
+        if (!isset($category_totals[$cat_id])) continue;
 
         $total = $category_totals[$cat_id];
         $qty = $category_quantities[$cat_id];
         $item_count = $category_item_count[$cat_id];
 
-        if (current_user_can('manage_options')) {
-            $cat = get_term($cat_id, 'product_cat');
-            error_log("MS Discount: Checking {$cat->name} - Items: {$item_count}, Min Required: {$discount['min_quantity']}, Total: \${$total}");
-        }
-
-        // Check minimum requirements
-        if ($discount['min_quantity'] > 0 && $item_count < $discount['min_quantity']) {
-            if (current_user_can('manage_options')) {
-                error_log("MS Discount: Failed min quantity check ({$item_count} < {$discount['min_quantity']})");
-            }
-            continue;
-        }
-        
-        if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) {
-            if (current_user_can('manage_options')) {
-                error_log("MS Discount: Failed min amount check (\${$total} < \${$discount['min_amount']})");
-            }
-            continue;
-        }
+        if ($discount['min_quantity'] > 0 && $item_count < $discount['min_quantity']) continue;
+        if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) continue;
 
         $discount_amount = 0;
         $category = get_term($cat_id, 'product_cat');
         $category_name = $category && !is_wp_error($category) ? $category->name : __('Category', 'woocommerce-multiple-selection');
 
-        // Prevent duplicate discounts for same category
         if (isset($applied_discounts[$cat_id])) continue;
 
         switch ($discount['discount_type']) {
             case 'percentage':
                 $discount_amount = ($total * $discount['discount_value']) / 100;
-                $label = sprintf(
-                    __('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
+                $label = sprintf(__('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
                     $category_name,
                     number_format($discount['discount_value'], 2)
                 );
@@ -606,22 +603,20 @@ function ms_apply_category_discounts($cart) {
 
             case 'fixed':
                 $discount_amount = min($discount['discount_value'], $total);
-                $label = sprintf(
-                    __('%s Discount', 'woocommerce-multiple-selection'),
-                    $category_name
-                );
+                $label = sprintf(__('%s Discount', 'woocommerce-multiple-selection'), $category_name);
                 break;
 
             case 'tiered_percentage':
             case 'tiered_fixed':
                 if (!empty($discount['tiers'])) {
                     $applicable_tier = null;
+
                     foreach ($discount['tiers'] as $tier) {
                         if ($item_count >= $tier['min_qty']) {
                             $applicable_tier = $tier;
                         }
                     }
-                    
+
                     if ($applicable_tier) {
                         if ($discount['discount_type'] === 'tiered_percentage') {
                             $discount_amount = ($total * $applicable_tier['value']) / 100;
@@ -644,37 +639,13 @@ function ms_apply_category_discounts($cart) {
                 break;
         }
 
-        // Apply the discount
         if ($discount_amount > 0) {
-            if (current_user_can('manage_options')) {
-                error_log("MS Discount: Applying \${$discount_amount} discount for {$category_name}");
-            }
             $cart->add_fee($label, -abs($discount_amount), true);
             $applied_discounts[$cat_id] = true;
-        } else {
-            if (current_user_can('manage_options')) {
-                error_log("MS Discount: No discount calculated for {$category_name}");
-            }
         }
     }
-
-		/*
-		|--------------------------------------------------------------------------
-		|  NEW RULES: Category Discount cannot combine with BXGY or Coupons
-		|--------------------------------------------------------------------------
-		*/
-
-		// If BXGY was applied, SKIP category discounts completely
-		if (WC()->session->get('ms_force_disable_category_discounts') === true) {
-			return;
-		}
-
-		// If a coupon is applied, SKIP category discounts completely
-		if (!empty(WC()->cart->get_applied_coupons())) {
-			return;
-		}
-
 }
+
 
 /**
  * Enhanced debug output for admins

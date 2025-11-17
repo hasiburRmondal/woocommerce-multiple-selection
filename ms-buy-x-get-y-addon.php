@@ -655,8 +655,6 @@ function ms_apply_bxgy_promotions($cart) {
         WC()->session->set('ms_bxgy_excludes_category_discount', false);
     }
 
-
-
     /* 
     |--------------------------------------------------------------------------
     |  🚫 NEW BLOCK: DO NOT COMBINE BXGY WITH OTHER DISCOUNTS  
@@ -670,7 +668,6 @@ function ms_apply_bxgy_promotions($cart) {
     // BXGY applied → remove category discounts entirely
     WC()->session->set('ms_force_disable_category_discounts', $bxgy_applied ? true : false);
 
-
     if ($bxgy_applied) {
 
         // ❌ Remove all applied coupons
@@ -680,22 +677,27 @@ function ms_apply_bxgy_promotions($cart) {
             }
         }
 
-        // ❌ Remove any WooCommerce automatic negative-fee discounts
-        foreach ($cart->get_fees() as $key => $fee) {
+        // ❌ Remove any WooCommerce automatic negative-fee discounts SAFELY
+        $fees = $cart->get_fees();  // Get current fees
+
+        foreach ($fees as $key => $fee) {
 
             // Skip BXGY fee
             if (stripos($fee->name, 'Buy') !== false && stripos($fee->name, 'Get') !== false) {
                 continue;
             }
 
-            // If it's another discount, remove it
-            if ($fee->amount < 0 && stripos($fee->name, 'discount') !== false) {
-                unset($cart->fees_api()->fees[$key]);
+            // Remove other negative discounts
+            if ($fee->amount < 0) {
+                unset($fees[$key]);
             }
         }
-    }
 
+        // SAFE WooCommerce-compatible update
+        $cart->fees_api()->set_fees($fees);
+    }
 }
+
 
 
 /**
