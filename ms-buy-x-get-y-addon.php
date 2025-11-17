@@ -654,57 +654,7 @@ function ms_apply_bxgy_promotions($cart) {
     } else {
         WC()->session->set('ms_bxgy_excludes_category_discount', false);
     }
-
-    /* 
-    |--------------------------------------------------------------------------
-    |  🚫 NEW BLOCK: DO NOT COMBINE BXGY WITH OTHER DISCOUNTS  
-    |  (Coupons, Auto Discounts, Sale Discounts)
-    |--------------------------------------------------------------------------
-    |  IMPORTANT: This does NOT modify ANY existing BXGY logic.
-    |  It only removes OTHER WooCommerce discounts when BXGY is applied.
-    |--------------------------------------------------------------------------
-    */
-
-    // BXGY applied → remove category discounts entirely
-    if ($bxgy_applied) {
-        WC()->session->set('ms_force_disable_category_discounts', true);
-    } else {
-        WC()->session->set('ms_force_disable_category_discounts', false);
-    }
-
-
-
-    if ($bxgy_applied) {
-
-        // ❌ Remove all applied coupons
-        if (!empty(WC()->cart->get_applied_coupons())) {
-            foreach (WC()->cart->get_applied_coupons() as $coupon) {
-                WC()->cart->remove_coupon($coupon);
-            }
-        }
-
-        // ❌ Remove any WooCommerce automatic negative-fee discounts SAFELY
-        $fees = $cart->get_fees();  // Get current fees
-
-        foreach ($fees as $key => $fee) {
-
-            // Skip BXGY fee
-            if (stripos($fee->name, 'Buy') !== false && stripos($fee->name, 'Get') !== false) {
-                continue;
-            }
-
-            // Remove other negative discounts
-            if ($fee->amount < 0) {
-                unset($fees[$key]);
-            }
-        }
-
-        // SAFE WooCommerce-compatible update
-        $cart->fees_api()->set_fees($fees);
-    }
 }
-
-
 
 /**
  * Apply BXGY across entire cart (combined method)
