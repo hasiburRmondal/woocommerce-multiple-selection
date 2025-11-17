@@ -2,6 +2,7 @@
 /**
  * Category-based Discount System for Multiple Selection Products
  * Allows setting discounts for specific product categories with flexible discount types
+ * Compatible with BOGO promotions and WooCommerce coupons
  */
 
 if (!defined('ABSPATH')) exit;
@@ -50,6 +51,16 @@ function ms_category_discount_page() {
         <p class="description">
             <?php esc_html_e('Set discounts that apply to cart line items from the same product category. Discounts are calculated based on the total of all items in each category.', 'woocommerce-multiple-selection'); ?>
         </p>
+
+        <div class="notice notice-info">
+            <p><strong><?php esc_html_e('Discount Priority Rules:', 'woocommerce-multiple-selection'); ?></strong></p>
+            <ul style="margin-left: 20px; list-style: disc;">
+                <li><?php esc_html_e('BOGO promotions have highest priority', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('WooCommerce coupons have second priority', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('Category discounts apply only when no BOGO or coupons are used', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('Only one discount type can apply at a time', 'woocommerce-multiple-selection'); ?></li>
+            </ul>
+        </div>
 
         <!-- Existing Discount Rules -->
         <?php if (!empty($discounts)) : ?>
@@ -497,29 +508,53 @@ function ms_delete_category_discount($index) {
 
 /**
  * Apply category discounts to cart
+ * CRITICAL: Priority 30 ensures this runs AFTER BOGO (priority 20) and coupons (priority 10)
  */
-add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 20);
+add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 30);
 function ms_apply_category_discounts($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
-    if (did_action('woocommerce_cart_calculate_fees') >= 2) return;
+    
+    // Prevent multiple executions
+    static $already_applied = false;
+    if ($already_applied) return;
+    $already_applied = true;
 
     /*
     |--------------------------------------------------------------------------
-    |   MUTUAL EXCLUSION RULES — MUST RUN FIRST
+    |   CRITICAL: MUTUAL EXCLUSION RULES
     |--------------------------------------------------------------------------
-    |   ✔ If BXGY applied → skip category discounts  
-    |   ✔ If coupon applied → skip category discounts  
-    |   ✔ Category discount does NOT block BXGY  
+    |   Priority 1: BOGO Promotions (highest)
+    |   Priority 2: WooCommerce Coupons  
+    |   Priority 3: Category Discounts (lowest - only if nothing else applies)
     |--------------------------------------------------------------------------
     */
 
-    // Skip category discount if BXGY triggered
-    if (WC()->session->get('ms_force_disable_category_discounts') === true) {
+    // Check if BOGO is active (check for BOGO fees)
+    $has_bogo = false;
+    foreach ($cart->get_fees() as $fee) {
+        // BOGO fees typically have negative amounts and specific naming
+        if ($fee->amount < 0 && (
+            stripos($fee->name, 'BOGO') !== false || 
+            stripos($fee->name, 'Buy') !== false ||
+            stripos($fee->name, 'Get') !== false
+        )) {
+            $has_bogo = true;
+            break;
+        }
+    }
+
+    if ($has_bogo) {
+        if (current_user_can('manage_options')) {
+            error_log('MS Category Discount: Skipped - BOGO promotion is active');
+        }
         return;
     }
 
-    // Skip category discount if ANY WooCommerce coupon is applied
-    if (!empty(WC()->cart->get_applied_coupons())) {
+    // Check if any WooCommerce coupons are applied
+    if (!empty($cart->get_applied_coupons())) {
+        if (current_user_can('manage_options')) {
+            error_log('MS Category Discount: Skipped - WooCommerce coupon is active');
+        }
         return;
     }
 
@@ -546,14 +581,29 @@ function ms_apply_category_discounts($cart) {
         $line_total = $cart_item['line_total'];
         $line_qty = $cart_item['quantity'];
 
-        // Count pieces/flavors for Multiple Selection products
+        // Count pieces/flavors for Multiple Selection products with hold_qty
         $pieces_count = 1;
-        if (!empty($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
-            $pieces_count = count($cart_item['custom_selection_data']['flavors']);
+        $hold_qty = 1;
+        
+        if (isset($cart_item['custom_selection_data'])) {
+            $custom_data = $cart_item['custom_selection_data'];
+            
+            // Get number of flavors
+            if (isset($custom_data['flavors']) && is_array($custom_data['flavors'])) {
+                $pieces_count = count($custom_data['flavors']);
+            }
+            
+            // Get hold_qty from the selected quantity option
+            if (isset($custom_data['key'])) {
+                $quantities = get_post_meta($product_id, '_custom_quantity_data', true);
+                if (is_array($quantities) && isset($quantities[$custom_data['key']]['hold_qty'])) {
+                    $hold_qty = max(1, (int) $quantities[$custom_data['key']]['hold_qty']);
+                }
+            }
         }
 
-        // Total items = flavors × quantity
-        $total_items = $pieces_count * $line_qty;
+        // Total items = flavors × quantity × hold_qty (consistent with BOGO)
+        $total_items = $pieces_count * $line_qty * $hold_qty;
 
         foreach ($product_categories as $cat_id) {
             if (!isset($category_totals[$cat_id])) {
@@ -642,122 +692,40 @@ function ms_apply_category_discounts($cart) {
         if ($discount_amount > 0) {
             $cart->add_fee($label, -abs($discount_amount), true);
             $applied_discounts[$cat_id] = true;
-        }
-    }
-}
-
-
-/**
- * Enhanced debug output for admins
- */
-function ms_debug_discount_calculation() {
-    if (!current_user_can('manage_options')) return;
-    
-    $discounts = get_option('ms_category_discounts', []);
-    
-    echo '<div style="background:#ffffcc;padding:15px;margin:20px 0;border:2px solid #e74c3c;">';
-    echo '<h4 style="margin-top:0;">🔍 Debug: Category Discount Info (Admin Only)</h4>';
-    
-    // Show configured discounts
-    echo '<strong>Configured Discounts:</strong><br>';
-    if (empty($discounts)) {
-        echo '❌ No discounts configured.<br>';
-    } else {
-        foreach ($discounts as $i => $d) {
-            $cat = get_term($d['category_id'], 'product_cat');
-            echo sprintf(
-                '#%d: <strong>%s</strong> (ID: %d) - Type: %s, Value: %s, Min Qty: %d, Min Amount: $%s, Enabled: %s<br>',
-                $i + 1,
-                $cat ? $cat->name : 'Unknown',
-                $d['category_id'],
-                $d['discount_type'],
-                $d['discount_value'],
-                $d['min_quantity'] ?? 0,
-                $d['min_amount'] ?? 0,
-                $d['enabled'] ? '✅ Yes' : '❌ No'
-            );
-        }
-    }
-    
-    // Calculate cart category data
-    $category_items = [];
-    echo '<br><strong>Cart Items Analysis:</strong><br>';
-    echo '<table border="1" cellpadding="5" style="border-collapse:collapse;background:#fff;">';
-    echo '<tr><th>Product</th><th>ID</th><th>Categories</th><th>Flavors</th><th>Cart Qty</th><th>Total Items</th><th>Price</th></tr>';
-    
-    foreach (WC()->cart->get_cart() as $item) {
-        $pieces = 1;
-        $flavor_names = [];
-        
-        if (isset($item['custom_selection_data']['flavors']) && is_array($item['custom_selection_data']['flavors'])) {
-            $pieces = count($item['custom_selection_data']['flavors']);
-            $flavor_names = $item['custom_selection_data']['flavors'];
-        }
-        
-        $total_items = $pieces * $item['quantity'];
-        $cats = wp_get_post_terms($item['product_id'], 'product_cat');
-        
-        $cat_display = [];
-        foreach ($cats as $cat) {
-            $cat_display[] = $cat->name . ' (ID: ' . $cat->term_id . ')';
             
-            if (!isset($category_items[$cat->term_id])) {
-                $category_items[$cat->term_id] = ['name' => $cat->name, 'count' => 0, 'total' => 0];
+            if (current_user_can('manage_options')) {
+                error_log(sprintf(
+                    'MS Category Discount Applied: %s | Category: %s | Amount: $%.2f',
+                    $label,
+                    $category_name,
+                    $discount_amount
+                ));
             }
-            $category_items[$cat->term_id]['count'] += $total_items;
-            $category_items[$cat->term_id]['total'] += $item['line_total'];
-        }
-        
-        echo '<tr>';
-        echo '<td>' . esc_html($item['data']->get_name()) . '</td>';
-        echo '<td>' . $item['product_id'] . '</td>';
-        echo '<td>' . implode('<br>', $cat_display) . '</td>';
-        echo '<td>' . $pieces . ' (' . implode(', ', array_slice($flavor_names, 0, 2)) . ($pieces > 2 ? '...' : '') . ')</td>';
-        echo '<td>' . $item['quantity'] . '</td>';
-        echo '<td><strong>' . $total_items . '</strong></td>';
-        echo '<td>$' . number_format($item['line_total'], 2) . '</td>';
-        echo '</tr>';
-    }
-    echo '</table>';
-    
-    // Summary by category
-    echo '<br><strong>Category Totals:</strong><br>';
-    foreach ($category_items as $cat_id => $data) {
-        echo sprintf(
-            '📦 <strong>%s</strong> (ID: %d): <strong>%d items</strong>, $%.2f total<br>',
-            $data['name'],
-            $cat_id,
-            $data['count'],
-            $data['total']
-        );
-    }
-    
-    // Applied fees
-    echo '<br><strong>Applied Cart Fees:</strong><br>';
-    $fees = WC()->cart->get_fees();
-    if (empty($fees)) {
-        echo '❌ No fees/discounts applied<br>';
-    } else {
-        foreach ($fees as $fee) {
-            echo sprintf(
-                '%s: $%.2f<br>',
-                $fee->name,
-                $fee->amount
-            );
         }
     }
-    
-    echo '</div>';
 }
-
-// Hook the debug function
-// add_action('woocommerce_after_cart_table', 'ms_debug_discount_calculation');
 
 /**
  * Display discount information on cart page
  */
 add_action('woocommerce_before_cart_table', 'ms_display_category_discount_info');
 function ms_display_category_discount_info() {
+    // Don't show if BOGO or coupons are active
+    $has_bogo = false;
+    foreach (WC()->cart->get_fees() as $fee) {
+        if ($fee->amount < 0 && (
+            stripos($fee->name, 'BOGO') !== false || 
+            stripos($fee->name, 'Buy') !== false
+        )) {
+            $has_bogo = true;
+            break;
+        }
+    }
+    
+    if ($has_bogo || !empty(WC()->cart->get_applied_coupons())) {
+        return; // Don't show category discount info if other discounts are active
+    }
+
     $discounts = get_option('ms_category_discounts', []);
     if (empty($discounts)) return;
 
@@ -819,11 +787,11 @@ function ms_display_category_discount_info() {
                 break;
         }
 
-        // Show requirements with better formatting
+        // Show requirements
         $requirements = [];
         if ($discount['min_quantity'] > 0) {
             $requirements[] = sprintf(
-                esc_html__('Min. %s total items', 'woocommerce-multiple-selection'),
+                esc_html__('Min. %s items', 'woocommerce-multiple-selection'),
                 '<strong>' . esc_html($discount['min_quantity']) . '</strong>'
             );
         }
@@ -842,23 +810,20 @@ function ms_display_category_discount_info() {
 
     echo '</ul>';
     echo '<p style="margin: 10px 0 0 0; font-size: 0.9em; color: #666;">';
-    echo '<em>' . esc_html__('Note: For multiple selection products, each flavor/variant counts as 1 item.', 'woocommerce-multiple-selection') . '</em>';
+    echo '<em>' . esc_html__('Note: Category discounts cannot be combined with BOGO promotions or coupons.', 'woocommerce-multiple-selection') . '</em>';
     echo '</p>';
     echo '</div>';
 }
 
 /**
- * Add discount details to order meta (for records)
+ * Add discount details to order meta
  */
 add_action('woocommerce_checkout_create_order', 'ms_save_category_discount_to_order', 10, 2);
 function ms_save_category_discount_to_order($order, $data) {
-    $discounts = get_option('ms_category_discounts', []);
-    if (empty($discounts)) return;
-
     $applied_discounts = [];
     
     foreach (WC()->cart->get_fees() as $fee) {
-        if ($fee->amount < 0) { // It's a discount
+        if ($fee->amount < 0 && stripos($fee->name, 'Discount') !== false) {
             $applied_discounts[] = [
                 'name' => $fee->name,
                 'amount' => abs($fee->amount)
@@ -901,7 +866,7 @@ function ms_display_category_discount_in_admin_order($order) {
 add_shortcode('ms_category_discounts', 'ms_category_discounts_shortcode');
 function ms_category_discounts_shortcode($atts) {
     $atts = shortcode_atts([
-        'category' => '', // Optional: filter by category slug
+        'category' => '',
         'show_inactive' => 'no'
     ], $atts);
 
@@ -920,7 +885,6 @@ function ms_category_discounts_shortcode($atts) {
         $category = get_term($discount['category_id'], 'product_cat');
         if (!$category || is_wp_error($category)) continue;
 
-        // Filter by category if specified
         if (!empty($atts['category']) && $category->slug !== $atts['category']) continue;
 
         $output .= '<li class="ms-discount-item">';
@@ -977,7 +941,7 @@ function ms_category_discounts_shortcode($atts) {
 }
 
 /**
- * Add CSS for frontend discount display
+ * Add CSS for frontend
  */
 add_action('wp_head', 'ms_category_discount_frontend_styles');
 function ms_category_discount_frontend_styles() {
@@ -1019,7 +983,7 @@ function ms_category_discount_frontend_styles() {
 }
 
 /**
- * REST API endpoint to get active discounts (for external apps)
+ * REST API endpoint
  */
 add_action('rest_api_init', function() {
     register_rest_route('ms/v1', '/category-discounts', [
@@ -1058,7 +1022,7 @@ function ms_get_category_discounts_api($request) {
 }
 
 /**
- * Add discount calculation helper function for other plugins
+ * Helper function
  */
 function ms_calculate_category_discount($category_id, $total, $quantity) {
     $discounts = get_option('ms_category_discounts', []);
@@ -1067,7 +1031,6 @@ function ms_calculate_category_discount($category_id, $total, $quantity) {
         if (!$discount['enabled']) continue;
         if ($discount['category_id'] != $category_id) continue;
 
-        // Check minimum requirements
         if ($discount['min_quantity'] > 0 && $quantity < $discount['min_quantity']) continue;
         if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) continue;
 
@@ -1104,7 +1067,7 @@ function ms_calculate_category_discount($category_id, $total, $quantity) {
 }
 
 /**
- * Export category discounts to CSV
+ * Export to CSV
  */
 add_action('admin_post_ms_export_category_discounts', 'ms_export_category_discounts_csv');
 function ms_export_category_discounts_csv() {
@@ -1162,7 +1125,7 @@ function ms_export_category_discounts_csv() {
 }
 
 /**
- * Add export button to admin page
+ * Add export button
  */
 add_action('admin_init', function() {
     if (isset($_GET['page']) && $_GET['page'] === 'ms-category-discounts') {
