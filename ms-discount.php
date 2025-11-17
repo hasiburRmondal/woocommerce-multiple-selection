@@ -2,6 +2,9 @@
 /**
  * Category-based Discount System for Multiple Selection Products
  * Allows setting discounts for specific product categories with flexible discount types
+ * 
+ * @package WooCommerce_Multiple_Selection
+ * @version 1.0.0
  */
 
 if (!defined('ABSPATH')) exit;
@@ -498,9 +501,10 @@ function ms_delete_category_discount($index) {
 /**
  * Apply category discounts to cart
  */
-add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 99);
+add_action('woocommerce_cart_calculate_fees', 'ms_apply_category_discounts', 20);
 function ms_apply_category_discounts($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
+    if (did_action('woocommerce_cart_calculate_fees') >= 2) return; // Prevent double execution
 
     $discounts = get_option('ms_category_discounts', []);
     if (empty($discounts)) return;
@@ -508,28 +512,43 @@ function ms_apply_category_discounts($cart) {
     // Group cart items by category
     $category_totals = [];
     $category_quantities = [];
+    $category_item_count = []; // Count line items (not cart quantity)
 
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         $product_id = $cart_item['product_id'];
         $product_categories = wp_get_post_terms($product_id, 'product_cat', ['fields' => 'ids']);
 
-        if (!$product_categories) continue;
+        if (empty($product_categories) || is_wp_error($product_categories)) continue;
 
         $line_total = $cart_item['line_total'];
         $line_qty = $cart_item['quantity'];
+
+        // For Multiple Selection products, check if custom_selection_data exists
+        $pieces_count = 1; // Default to 1 line item
+        if (isset($cart_item['custom_selection_data']) && is_array($cart_item['custom_selection_data'])) {
+            // Get the number of pieces (flavors) selected for this product
+            if (isset($cart_item['custom_selection_data']['flavors']) && is_array($cart_item['custom_selection_data']['flavors'])) {
+                $pieces_count = count($cart_item['custom_selection_data']['flavors']);
+            }
+        }
 
         foreach ($product_categories as $cat_id) {
             if (!isset($category_totals[$cat_id])) {
                 $category_totals[$cat_id] = 0;
                 $category_quantities[$cat_id] = 0;
+                $category_item_count[$cat_id] = 0;
             }
             $category_totals[$cat_id] += $line_total;
             $category_quantities[$cat_id] += $line_qty;
+            // Count pieces × cart quantity as total items
+            $category_item_count[$cat_id] += ($pieces_count * $line_qty);
         }
     }
 
     // Apply discounts for each category
-    foreach ($discounts as $discount) {
+    $applied_discounts = [];
+    
+    foreach ($discounts as $index => $discount) {
         if (!$discount['enabled']) continue;
 
         $cat_id = $discount['category_id'];
@@ -537,14 +556,19 @@ function ms_apply_category_discounts($cart) {
 
         $total = $category_totals[$cat_id];
         $qty = $category_quantities[$cat_id];
+        $item_count = $category_item_count[$cat_id];
 
         // Check minimum requirements
-        if ($discount['min_quantity'] > 0 && $qty < $discount['min_quantity']) continue;
+        // min_quantity now checks against total item count (pieces × quantity)
+        if ($discount['min_quantity'] > 0 && $item_count < $discount['min_quantity']) continue;
         if ($discount['min_amount'] > 0 && $total < $discount['min_amount']) continue;
 
         $discount_amount = 0;
         $category = get_term($cat_id, 'product_cat');
         $category_name = $category && !is_wp_error($category) ? $category->name : __('Category', 'woocommerce-multiple-selection');
+
+        // Prevent duplicate discounts for same category
+        if (isset($applied_discounts[$cat_id])) continue;
 
         switch ($discount['discount_type']) {
             case 'percentage':
@@ -552,7 +576,7 @@ function ms_apply_category_discounts($cart) {
                 $label = sprintf(
                     __('%s Discount (%s%%)', 'woocommerce-multiple-selection'),
                     $category_name,
-                    $discount['discount_value']
+                    number_format($discount['discount_value'], 2)
                 );
                 break;
 
@@ -568,8 +592,9 @@ function ms_apply_category_discounts($cart) {
             case 'tiered_fixed':
                 if (!empty($discount['tiers'])) {
                     $applicable_tier = null;
+                    // Find the highest applicable tier based on item count
                     foreach ($discount['tiers'] as $tier) {
-                        if ($qty >= $tier['min_qty']) {
+                        if ($item_count >= $tier['min_qty']) {
                             $applicable_tier = $tier;
                         }
                     }
@@ -580,7 +605,7 @@ function ms_apply_category_discounts($cart) {
                             $label = sprintf(
                                 __('%s Discount (%s%% - %s+ items)', 'woocommerce-multiple-selection'),
                                 $category_name,
-                                $applicable_tier['value'],
+                                number_format($applicable_tier['value'], 2),
                                 $applicable_tier['min_qty']
                             );
                         } else {
@@ -596,58 +621,46 @@ function ms_apply_category_discounts($cart) {
                 break;
         }
 
+        // Apply the discount
         if ($discount_amount > 0) {
-            $cart->add_fee($label, -$discount_amount, true);
+            $cart->add_fee($label, -abs($discount_amount), true);
+            $applied_discounts[$cat_id] = true;
         }
     }
 }
 
-// Add this at the end of ms-category-discount.php for debugging
-
-add_action('woocommerce_after_cart_table', 'ms_debug_category_discount');
-function ms_debug_category_discount() {
-    if (!current_user_can('manage_options')) return; // Only for admins
+// Add at end of ms-category-discount.php
+add_action('woocommerce_after_cart_table', 'ms_debug_discount_calculation');
+function ms_debug_discount_calculation() {
+    if (!current_user_can('manage_options')) return;
     
-    $discounts = get_option('ms_category_discounts', []);
-    
-    echo '<div style="background: #f0f0f0; padding: 15px; margin: 20px 0; border: 2px solid #333;">';
-    echo '<h4>🔍 Debug: Category Discount Info (Admin Only)</h4>';
-    
-    // Show configured discounts
-    echo '<strong>Configured Discounts:</strong><br>';
-    if (empty($discounts)) {
-        echo 'No discounts configured.<br>';
-    } else {
-        foreach ($discounts as $i => $d) {
-            $cat = get_term($d['category_id'], 'product_cat');
-            echo sprintf(
-                '#%d: Category %s (ID: %d) - Type: %s, Value: %s, Min Qty: %d, Enabled: %s<br>',
-                $i + 1,
-                $cat ? $cat->name : 'Unknown',
-                $d['category_id'],
-                $d['discount_type'],
-                $d['discount_value'],
-                $d['min_quantity'] ?? 0,
-                $d['enabled'] ? 'Yes' : 'No'
-            );
-        }
-    }
-    
-    echo '<br><strong>Cart Items Categories:</strong><br>';
+    $category_items = [];
     foreach (WC()->cart->get_cart() as $item) {
-        $cats = wp_get_post_terms($item['product_id'], 'product_cat', ['fields' => 'all']);
-        echo sprintf(
-            'Product: %s (ID: %d) - Categories: ',
-            $item['data']->get_name(),
-            $item['product_id']
-        );
-        if (empty($cats) || is_wp_error($cats)) {
-            echo 'NONE<br>';
-        } else {
-            echo implode(', ', array_map(function($c) { return $c->name . ' (ID: ' . $c->term_id . ')'; }, $cats)) . '<br>';
+        $pieces = 1;
+        if (isset($item['custom_selection_data']['flavors'])) {
+            $pieces = count($item['custom_selection_data']['flavors']);
+        }
+        $cats = wp_get_post_terms($item['product_id'], 'product_cat');
+        foreach ($cats as $cat) {
+            if (!isset($category_items[$cat->term_id])) {
+                $category_items[$cat->term_id] = ['name' => $cat->name, 'count' => 0, 'total' => 0];
+            }
+            $category_items[$cat->term_id]['count'] += ($pieces * $item['quantity']);
+            $category_items[$cat->term_id]['total'] += $item['line_total'];
         }
     }
     
+    echo '<div style="background:#ffffcc;padding:15px;margin:20px 0;border:2px solid #333;">';
+    echo '<strong>🔍 Admin Debug: Category Item Count</strong><br><br>';
+    foreach ($category_items as $cat_id => $data) {
+        printf(
+            '<strong>%s (ID: %d)</strong>: %d items, $%.2f total<br>',
+            $data['name'],
+            $cat_id,
+            $data['count'],
+            $data['total']
+        );
+    }
     echo '</div>';
 }
 
@@ -717,12 +730,12 @@ function ms_display_category_discount_info() {
                 break;
         }
 
-        // Show requirements
+        // Show requirements with better formatting
         $requirements = [];
         if ($discount['min_quantity'] > 0) {
             $requirements[] = sprintf(
-                esc_html__('Min. %s items', 'woocommerce-multiple-selection'),
-                esc_html($discount['min_quantity'])
+                esc_html__('Min. %s total items', 'woocommerce-multiple-selection'),
+                '<strong>' . esc_html($discount['min_quantity']) . '</strong>'
             );
         }
         if ($discount['min_amount'] > 0) {
@@ -739,6 +752,9 @@ function ms_display_category_discount_info() {
     }
 
     echo '</ul>';
+    echo '<p style="margin: 10px 0 0 0; font-size: 0.9em; color: #666;">';
+    echo '<em>' . esc_html__('Note: For multiple selection products, each flavor/variant counts as 1 item.', 'woocommerce-multiple-selection') . '</em>';
+    echo '</p>';
     echo '</div>';
 }
 
