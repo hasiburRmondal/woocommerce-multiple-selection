@@ -657,6 +657,23 @@ function ms_apply_category_discounts($cart) {
             }
         }
     }
+
+		/*
+		|--------------------------------------------------------------------------
+		|  NEW RULES: Category Discount cannot combine with BXGY or Coupons
+		|--------------------------------------------------------------------------
+		*/
+
+		// If BXGY was applied, SKIP category discounts completely
+		if (WC()->session->get('ms_force_disable_category_discounts') === true) {
+			return;
+		}
+
+		// If a coupon is applied, SKIP category discounts completely
+		if (!empty(WC()->cart->get_applied_coupons())) {
+			return;
+		}
+
 }
 
 /**

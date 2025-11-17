@@ -654,7 +654,49 @@ function ms_apply_bxgy_promotions($cart) {
     } else {
         WC()->session->set('ms_bxgy_excludes_category_discount', false);
     }
+
+
+
+    /* 
+    |--------------------------------------------------------------------------
+    |  🚫 NEW BLOCK: DO NOT COMBINE BXGY WITH OTHER DISCOUNTS  
+    |  (Coupons, Auto Discounts, Sale Discounts)
+    |--------------------------------------------------------------------------
+    |  IMPORTANT: This does NOT modify ANY existing BXGY logic.
+    |  It only removes OTHER WooCommerce discounts when BXGY is applied.
+    |--------------------------------------------------------------------------
+    */
+
+    // BXGY applied → remove category discounts entirely
+    WC()->session->set('ms_force_disable_category_discounts', $bxgy_applied ? true : false);
+
+
+    if ($bxgy_applied) {
+
+        // ❌ Remove all applied coupons
+        if (!empty(WC()->cart->get_applied_coupons())) {
+            foreach (WC()->cart->get_applied_coupons() as $coupon) {
+                WC()->cart->remove_coupon($coupon);
+            }
+        }
+
+        // ❌ Remove any WooCommerce automatic negative-fee discounts
+        foreach ($cart->get_fees() as $key => $fee) {
+
+            // Skip BXGY fee
+            if (stripos($fee->name, 'Buy') !== false && stripos($fee->name, 'Get') !== false) {
+                continue;
+            }
+
+            // If it's another discount, remove it
+            if ($fee->amount < 0 && stripos($fee->name, 'discount') !== false) {
+                unset($cart->fees_api()->fees[$key]);
+            }
+        }
+    }
+
 }
+
 
 /**
  * Apply BXGY across entire cart (combined method)
@@ -706,7 +748,7 @@ function ms_apply_bxgy_per_line($cart, $promo) {
 
         // Count pieces for Multiple Selection products
         $pieces_count = 1;
-        $hold_qty = 1; // NEW: get hold_qty from quantity option
+        $hold_qty = 1;
         
         if (isset($cart_item['custom_selection_data'])) {
             $custom_data = $cart_item['custom_selection_data'];
@@ -725,7 +767,7 @@ function ms_apply_bxgy_per_line($cart, $promo) {
             }
         }
         
-        // CORRECT FORMULA: pieces × cart_qty × hold_qty
+        // COMPLETE FORMULA: pieces × cart_qty × hold_qty
         $total_quantity = $pieces_count * $quantity * $hold_qty;
 
         // Check if this line qualifies
@@ -752,9 +794,11 @@ function ms_apply_bxgy_per_line($cart, $promo) {
 
         if ($line_applications < 1) continue;
 
-        // Calculate per-item price
+        // Calculate per-item price (divided by TOTAL including hold_qty)
         $line_total = $cart_item['line_total'];
-        $per_item_price = $pieces_count > 0 ? ($line_total / ($pieces_count * $quantity)) : 0;
+        $per_item_price = ($pieces_count * $quantity * $hold_qty) > 0 
+            ? ($line_total / ($pieces_count * $quantity * $hold_qty)) 
+            : 0;
 
         // Calculate discount for this line
         $line_reward_quantity = $promo['get_quantity'] * $line_applications;
@@ -802,7 +846,7 @@ function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
 
         // Count pieces for Multiple Selection products
         $pieces_count = 1;
-        $hold_qty = 1; // NEW: get hold_qty from quantity option
+        $hold_qty = 1;
         
         if (isset($cart_item['custom_selection_data'])) {
             $custom_data = $cart_item['custom_selection_data'];
@@ -821,12 +865,18 @@ function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
             }
         }
         
-        // CORRECT FORMULA: pieces × cart_qty × hold_qty
+        // COMPLETE FORMULA: pieces × cart_qty × hold_qty
+        // "By Box(5)" with 1 flavor = 1 × 1 × 5 = 5 items
+        // "3pc" with 3 flavors = 3 × 1 × 1 = 3 items
         $total_quantity = $pieces_count * $quantity * $hold_qty;
 
-        // Calculate per-item price (divided by number of flavors)
+        // Calculate per-item price (divided by TOTAL including hold_qty)
+        // Line 1: $45 ÷ (1 × 1 × 5) = $9 per item
+        // Line 2: $30 ÷ (3 × 1 × 1) = $10 per item
         $line_total = $cart_item['line_total'];
-        $per_item_price = $pieces_count > 0 ? ($line_total / ($pieces_count * $quantity)) : 0;
+        $per_item_price = ($pieces_count * $quantity * $hold_qty) > 0 
+            ? ($line_total / ($pieces_count * $quantity * $hold_qty)) 
+            : 0;
 
         $qualifies = false;
 
@@ -897,9 +947,10 @@ function ms_get_reward_items($cart, $promo, $qualifying_items) {
 function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo) {
     if (empty($reward_items)) return 0;
 
-    // Sort by price ascending (cheapest first for free items)
+    // Sort by LINE TOTAL ascending (cheapest line first)
+    // This ensures we take from the cheapest cart line, not cheapest per-item
     usort($reward_items, function($a, $b) {
-        return $a['price'] <=> $b['price'];
+        return $a['line_total'] <=> $b['line_total'];
     });
 
     $discount_amount = 0;
@@ -913,19 +964,20 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
     }
 
     // Distribute discount across items fairly
-    // Instead of just taking cheapest items, apply proportionally
+    // Take from cheapest lines first
     foreach ($reward_items as $item) {
         if ($remaining_quantity <= 0) break;
 
         $qty_to_discount = min($item['quantity'], $remaining_quantity);
         
-        // Use the per-item price (already divided by number of flavors)
+        // Use the per-item price (already divided by flavors × qty × hold_qty)
         $item_discount = ($item['price'] * $qty_to_discount);
 
         if (current_user_can('manage_options')) {
             error_log(sprintf(
-                "  - Product: %s | Qty available: %d | Qty to discount: %d | Per-item price: $%.2f | Item discount: $%.2f",
+                "  - Product: %s | Line Total: $%.2f | Qty available: %d | Qty to discount: %d | Per-item price: $%.2f | Item discount: $%.2f",
                 $item['product_name'] ?? 'Unknown',
+                $item['line_total'],
                 $item['quantity'],
                 $qty_to_discount,
                 $item['price'],
@@ -1162,8 +1214,13 @@ function ms_debug_bxgy_calculation() {
             }
         }
         
+        // Complete formula: flavors × cart_qty × hold_qty
         $total_items = $pieces * $item['quantity'] * $hold_qty;
-        $per_item_price = $pieces > 0 ? ($item['line_total'] / ($pieces * $item['quantity'])) : 0;
+        
+        // Per-item price includes hold_qty in division
+        $per_item_price = ($pieces * $item['quantity'] * $hold_qty) > 0 
+            ? ($item['line_total'] / ($pieces * $item['quantity'] * $hold_qty)) 
+            : 0;
         
         $cats = wp_get_post_terms($item['product_id'], 'product_cat');
         $cat_display = [];
@@ -1174,15 +1231,23 @@ function ms_debug_bxgy_calculation() {
         echo '<tr>';
         echo '<td>' . esc_html($item['data']->get_name()) . '</td>';
         echo '<td>' . implode('<br>', $cat_display) . '</td>';
-        echo '<td>' . $pieces . '</td>';
-        echo '<td style="background:#ffffcc;"><strong>' . $hold_qty . '</strong></td>';
-        echo '<td>' . $item['quantity'] . '</td>';
-        echo '<td style="background:#ccffcc;"><strong>' . $total_items . '</strong></td>';
-        echo '<td>$' . number_format($item['line_total'], 2) . '</td>';
+        echo '<td style="text-align:center;">' . $pieces . '</td>';
+        echo '<td style="background:#ffffcc;text-align:center;"><strong>' . $hold_qty . '</strong></td>';
+        echo '<td style="text-align:center;">' . $item['quantity'] . '</td>';
+        echo '<td style="background:#ccffcc;text-align:center;"><strong>' . $total_items . '</strong></td>';
+        echo '<td style="background:#e0f0ff;">$' . number_format($item['line_total'], 2) . '</td>';
         echo '<td><strong>$' . number_format($per_item_price, 2) . '</strong></td>';
         echo '</tr>';
     }
     echo '</table>';
+    
+    echo '<p style="margin-top:10px;">';
+    echo '<strong>Formula:</strong><br>';
+    echo '• Total Items = Flavors × Cart Qty × Hold Qty<br>';
+    echo '• Per-Item Price = Line Total ÷ Total Items<br>';
+    echo '• <u>Cheapest determined by Line Total</u> (highlighted in blue)<br>';
+    echo '<em>Example: Line 1 ($45) vs Line 2 ($30) → Line 2 is cheapest, discount applies there first</em>';
+    echo '</p>';
     
     // Check which promotions would apply
     echo '<br><strong>Promotion Check:</strong><br>';
