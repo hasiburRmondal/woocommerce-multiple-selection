@@ -600,6 +600,7 @@ function ms_apply_category_discounts($cart) {
     $category_totals = [];
     $category_quantities = [];
     $category_item_count = [];
+    $category_items_detail = []; // Store detailed item info for per-item pricing
 
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         $product_id = $cart_item['product_id'];
@@ -634,16 +635,34 @@ function ms_apply_category_discounts($cart) {
         // Total items = flavors × quantity × hold_qty (consistent with BOGO)
         $total_items = $pieces_count * $line_qty * $hold_qty;
 
+        // Calculate per-item price (same as BOGO)
+        $per_item_price = ($pieces_count * $line_qty * $hold_qty) > 0 
+            ? ($line_total / ($pieces_count * $line_qty * $hold_qty)) 
+            : 0;
+
         foreach ($product_categories as $cat_id) {
             if (!isset($category_totals[$cat_id])) {
                 $category_totals[$cat_id] = 0;
                 $category_quantities[$cat_id] = 0;
                 $category_item_count[$cat_id] = 0;
+                $category_items_detail[$cat_id] = [];
             }
 
             $category_totals[$cat_id] += $line_total;
             $category_quantities[$cat_id] += $line_qty;
             $category_item_count[$cat_id] += $total_items;
+            
+            // Store item details for potential per-item price sorting
+            $category_items_detail[$cat_id][] = [
+                'product_id' => $product_id,
+                'product_name' => $cart_item['data']->get_name(),
+                'line_total' => $line_total,
+                'total_items' => $total_items,
+                'per_item_price' => $per_item_price,
+                'pieces_count' => $pieces_count,
+                'cart_qty' => $line_qty,
+                'hold_qty' => $hold_qty
+            ];
         }
     }
 
@@ -813,6 +832,12 @@ function ms_apply_category_discounts($cart) {
             $applied_discounts[$cat_id] = true;
             
             if (current_user_can('manage_options')) {
+                // Sort items by per-item price to show cheapest first
+                $items = $category_items_detail[$cat_id] ?? [];
+                usort($items, function($a, $b) {
+                    return $a['per_item_price'] <=> $b['per_item_price'];
+                });
+                
                 error_log(sprintf(
                     'MS Category Discount Applied: %s | Category: %s | Items: %d | Amount: $%.2f',
                     $label,
@@ -820,6 +845,17 @@ function ms_apply_category_discounts($cart) {
                     $item_count,
                     $discount_amount
                 ));
+                
+                error_log('Items in category (sorted by per-item price):');
+                foreach ($items as $item) {
+                    error_log(sprintf(
+                        '  - %s: %d items @ $%.2f each (Line: $%.2f)',
+                        $item['product_name'],
+                        $item['total_items'],
+                        $item['per_item_price'],
+                        $item['line_total']
+                    ));
+                }
             }
         }
     }
