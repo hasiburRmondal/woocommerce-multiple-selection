@@ -55,6 +55,16 @@ function ms_bxgy_promotion_page() {
             <?php esc_html_e('Create "Buy X Get Y" style promotions. Customers who purchase qualifying items will automatically receive free or discounted products.', 'woocommerce-multiple-selection'); ?>
         </p>
 
+        <div class="notice notice-info">
+            <p><strong><?php esc_html_e('Discount Priority Rules:', 'woocommerce-multiple-selection'); ?></strong></p>
+            <ul style="margin-left: 20px; list-style: disc;">
+                <li><?php esc_html_e('BOGO promotions have highest priority', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('BOGO promotions CANNOT be combined with WooCommerce coupons', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('If a coupon is applied, BOGO will not activate', 'woocommerce-multiple-selection'); ?></li>
+                <li><?php esc_html_e('Category discounts can be excluded per promotion (see "Exclude Category Discounts" option)', 'woocommerce-multiple-selection'); ?></li>
+            </ul>
+        </div>
+
         <!-- Existing Promotions -->
         <?php if (!empty($promotions)) : ?>
             <h2><?php esc_html_e('Active Promotions', 'woocommerce-multiple-selection'); ?></h2>
@@ -603,10 +613,31 @@ function ms_delete_bxgy_promotion($index) {
 /**
  * Apply Buy X Get Y promotions to cart
  */
-add_action('woocommerce_cart_calculate_fees', 'ms_apply_bxgy_promotions', 30);
+add_action('woocommerce_cart_calculate_fees', 'ms_apply_bxgy_promotions', 20);
 function ms_apply_bxgy_promotions($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
-    if (did_action('woocommerce_cart_calculate_fees') >= 2) return;
+    
+    // Prevent multiple executions
+    static $already_applied = false;
+    if ($already_applied) return;
+    $already_applied = true;
+
+    /*
+    |--------------------------------------------------------------------------
+    |   CRITICAL: MUTUAL EXCLUSION WITH COUPONS
+    |--------------------------------------------------------------------------
+    |   BOGO promotions cannot be combined with WooCommerce coupons
+    |   If ANY coupon is applied, skip BOGO entirely
+    |--------------------------------------------------------------------------
+    */
+
+    // Check if any WooCommerce coupons are applied
+    if (!empty($cart->get_applied_coupons())) {
+        if (current_user_can('manage_options')) {
+            error_log('MS BXGY: Skipped - WooCommerce coupon is active');
+        }
+        return;
+    }
 
     $promotions = get_option('ms_bxgy_promotions', []);
     if (empty($promotions)) return;
@@ -905,10 +936,10 @@ function ms_get_reward_items($cart, $promo, $qualifying_items) {
 function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $promo) {
     if (empty($reward_items)) return 0;
 
-    // Sort by LINE TOTAL ascending (cheapest line first)
-    // This ensures we take from the cheapest cart line, not cheapest per-item
+    // Sort by PER-ITEM PRICE ascending (cheapest per-item first)
+    // This ensures we apply discount to items with lowest individual price
     usort($reward_items, function($a, $b) {
-        return $a['line_total'] <=> $b['line_total'];
+        return $a['price'] <=> $b['price'];
     });
 
     $discount_amount = 0;
@@ -919,10 +950,11 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
         error_log("- Total reward quantity needed: {$remaining_quantity}");
         error_log("- Discount type: {$promo['discount_type']}");
         error_log("- Discount value: " . ($promo['discount_value'] ?? 100));
+        error_log("- Items sorted by: PER-ITEM PRICE (cheapest per-item first)");
     }
 
     // Distribute discount across items fairly
-    // Take from cheapest lines first
+    // Take from cheapest per-item price first
     foreach ($reward_items as $item) {
         if ($remaining_quantity <= 0) break;
 
@@ -999,6 +1031,17 @@ function ms_display_bxgy_info() {
     });
 
     if (empty($active_promotions)) return;
+
+    // Check if coupons are blocking BOGO
+    $coupons_applied = !empty(WC()->cart->get_applied_coupons());
+    
+    if ($coupons_applied) {
+        echo '<div class="woocommerce-info" style="border-left-color: #d63638;">';
+        echo '<strong>⚠️ ' . esc_html__('Note:', 'woocommerce-multiple-selection') . '</strong> ';
+        echo esc_html__('BOGO promotions are not available when using coupons. Remove coupons to activate BOGO deals.', 'woocommerce-multiple-selection');
+        echo '</div>';
+        return; // Don't show BOGO promotions list if coupons are active
+    }
 
     echo '<div class="woocommerce-info ms-bxgy-info">';
     echo '<strong>' . esc_html__('🎁 Active Promotions:', 'woocommerce-multiple-selection') . '</strong>';
@@ -1193,8 +1236,8 @@ function ms_debug_bxgy_calculation() {
         echo '<td style="background:#ffffcc;text-align:center;"><strong>' . $hold_qty . '</strong></td>';
         echo '<td style="text-align:center;">' . $item['quantity'] . '</td>';
         echo '<td style="background:#ccffcc;text-align:center;"><strong>' . $total_items . '</strong></td>';
-        echo '<td style="background:#e0f0ff;">$' . number_format($item['line_total'], 2) . '</td>';
-        echo '<td><strong>$' . number_format($per_item_price, 2) . '</strong></td>';
+        echo '<td>$' . number_format($item['line_total'], 2) . '</td>';
+        echo '<td style="background:#e0f0ff;"><strong>$' . number_format($per_item_price, 2) . '</strong></td>';
         echo '</tr>';
     }
     echo '</table>';
@@ -1203,8 +1246,8 @@ function ms_debug_bxgy_calculation() {
     echo '<strong>Formula:</strong><br>';
     echo '• Total Items = Flavors × Cart Qty × Hold Qty<br>';
     echo '• Per-Item Price = Line Total ÷ Total Items<br>';
-    echo '• <u>Cheapest determined by Line Total</u> (highlighted in blue)<br>';
-    echo '<em>Example: Line 1 ($45) vs Line 2 ($30) → Line 2 is cheapest, discount applies there first</em>';
+    echo '• <u>Cheapest determined by PER-ITEM PRICE</u> (lowest per-item price gets discount first)<br>';
+    echo '<em>Example: Item A ($9/each) vs Item B ($10/each) → Item A is cheapest, discount applies there first</em>';
     echo '</p>';
     
     // Check which promotions would apply
