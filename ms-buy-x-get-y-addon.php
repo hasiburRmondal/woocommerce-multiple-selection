@@ -10,6 +10,26 @@
 if (!defined('ABSPATH')) exit;
 
 /**
+ * Check if current user is allowed to receive a promo
+ * Uses "blocked_roles": if user's role is in this list, they cannot get the promo.
+ */
+function ms_bxgy_current_user_allowed_for_promo($promo) {
+    // If no blocked roles -> everyone allowed
+    if ( ! isset($promo['blocked_roles']) || empty($promo['blocked_roles']) || ! is_array($promo['blocked_roles']) ) {
+        return true;
+    }
+
+    $user = wp_get_current_user();
+    if (!$user || empty($user->roles)) {
+        return true; // guests or no-role users allowed
+    }
+
+    // If any of the user's roles are in blocked list -> deny
+    $block = array_intersect($promo['blocked_roles'], (array) $user->roles);
+    return empty($block); // empty = allowed
+}
+
+/**
  * Add admin menu for Buy X Get Y promotions
  */
 add_action('admin_menu', 'ms_bxgy_promotion_menu', 61);
@@ -143,7 +163,7 @@ function ms_bxgy_promotion_page() {
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php if ($promo['enabled']) : ?>
+                                <?php if (!empty($promo['enabled'])) : ?>
                                     <span class="ms-status-badge ms-status-active"><?php esc_html_e('Active', 'woocommerce-multiple-selection'); ?></span>
                                 <?php else : ?>
                                     <span class="ms-status-badge ms-status-inactive"><?php esc_html_e('Inactive', 'woocommerce-multiple-selection'); ?></span>
@@ -373,6 +393,37 @@ function ms_bxgy_promotion_page() {
                         </td>
                     </tr>
 
+                    <?php $editable_roles = get_editable_roles(); ?>
+                    <tr>
+                        <th scope="row">
+                            <label><?php esc_html_e('Blocked Roles (cannot use this BOGO)', 'woocommerce-multiple-selection'); ?></label>
+                        </th>
+                        <td>
+                            <fieldset>
+                                <legend class="screen-reader-text">
+                                    <?php esc_html_e('Role Restriction', 'woocommerce-multiple-selection'); ?>
+                                </legend>
+
+                                <label style="display:block;margin-bottom:6px;">
+                                    <input type="checkbox" id="no_role_limit" />
+                                    <?php esc_html_e('Allow all roles (no restriction)', 'woocommerce-multiple-selection'); ?>
+                                </label>
+
+                                <div id="role_checklist" style="padding:10px 10px 5px;border:1px solid #ccd0d4;background:#fff;">
+                                    <?php foreach ($editable_roles as $role_key => $role_obj): ?>
+                                        <label style="display:inline-block;margin:0 15px 8px 0;">
+                                            <input type="checkbox" name="allowed_roles[]" value="<?php echo esc_attr($role_key); ?>">
+                                            <?php echo esc_html($role_obj['name']); ?>
+                                        </label>
+                                    <?php endforeach; ?>
+                                </div>
+                                <p class="description">
+                                    <?php esc_html_e('Selected roles are NOT allowed to receive this BOGO promotion. Leave all unchecked to allow all roles.', 'woocommerce-multiple-selection'); ?>
+                                </p>
+                            </fieldset>
+                        </td>
+                    </tr>
+
                     <tr>
                         <th scope="row">
                             <label for="enabled"><?php esc_html_e('Enable Promotion', 'woocommerce-multiple-selection'); ?></label>
@@ -501,15 +552,20 @@ function ms_bxgy_promotion_page() {
             }
         });
 
-        // Edit promotion
+        // Toggle "Allow all roles" (disables checklist when checked)
+        $('#no_role_limit').on('change', function(){
+            const off = $(this).is(':checked');
+            $('#role_checklist input[type="checkbox"][name="allowed_roles[]"]').prop('disabled', off);
+        }).trigger('change');
+
+        // EDIT promotion
         $('.ms-edit-bxgy').on('click', function(e) {
             e.preventDefault();
             const index = $(this).data('index');
             const promo = promotionsData[index];
-            
             if (!promo) return;
 
-            // Populate form
+            // Populate form (existing fields)
             $('#edit_index').val(index);
             $('#promo_name').val(promo.name);
             $('#buy_type').val(promo.buy_type).trigger('change');
@@ -524,8 +580,31 @@ function ms_bxgy_promotion_page() {
             $('#discount_value').val(promo.discount_value || 50);
             $('#apply_per_line').val(promo.apply_per_line || 0);
             $('#priority').val(promo.priority || 10);
-            $('#exclude_category_discount').prop('checked', promo.exclude_category_discount);
-            $('#enabled').prop('checked', promo.enabled);
+            $('#exclude_category_discount').prop('checked', !!promo.exclude_category_discount);
+            $('#enabled').prop('checked', !!promo.enabled);
+
+            // Populate Blocked Roles (NEW safe placement)
+            $('#role_checklist input[type="checkbox"][name="allowed_roles[]"]').prop('checked', false);
+            $('#no_role_limit').prop('checked', false);
+
+            let rolesArr = [];
+            if (promo && Array.isArray(promo.blocked_roles)) {
+                rolesArr = promo.blocked_roles;
+            } else if (promo && Array.isArray(promo.allowed_roles)) {
+                // legacy data support
+                rolesArr = promo.allowed_roles;
+            }
+
+            if (rolesArr.length > 0) {
+                rolesArr.forEach(function(role){
+                    $('#role_checklist input[type="checkbox"][name="allowed_roles[]"][value="'+role+'"]').prop('checked', true);
+                });
+                $('#no_role_limit').prop('checked', false);
+            } else {
+                $('#no_role_limit').prop('checked', true);
+            }
+
+            $('#no_role_limit').trigger('change');
 
             // Update UI
             $('#ms-form-title').text('<?php esc_html_e('Edit Promotion', 'woocommerce-multiple-selection'); ?>');
@@ -541,6 +620,7 @@ function ms_bxgy_promotion_page() {
         $('#cancel-edit').on('click', function() {
             $('#ms-bxgy-promotion-form')[0].reset();
             $('#edit_index').val('');
+            $('#no_role_limit').prop('checked', true).trigger('change'); // default to allow all
             $('#ms-form-title').text('<?php esc_html_e('Add New Promotion', 'woocommerce-multiple-selection'); ?>');
             $(this).hide();
             $('#buy_type').trigger('change');
@@ -562,8 +642,15 @@ function ms_bxgy_promotion_page() {
  * Save Buy X Get Y promotion
  */
 function ms_save_bxgy_promotion($post_data) {
+
+    $editable_roles = array_keys( get_editable_roles() );
+    $allowed_roles = [];
+    if ( isset($post_data['allowed_roles']) && is_array($post_data['allowed_roles']) ) {
+        // keep only valid role keys
+        $allowed_roles = array_values( array_intersect( $editable_roles, array_map('sanitize_text_field', $post_data['allowed_roles']) ) );
+    }
+
     $promotions = get_option('ms_bxgy_promotions', []);
-    
     $edit_index = isset($post_data['edit_index']) && $post_data['edit_index'] !== '' ? (int)$post_data['edit_index'] : -1;
     
     $new_promotion = [
@@ -581,6 +668,7 @@ function ms_save_bxgy_promotion($post_data) {
         'apply_per_line' => isset($post_data['apply_per_line']) ? (int)$post_data['apply_per_line'] : 0,
         'priority' => isset($post_data['priority']) ? (int)$post_data['priority'] : 10,
         'exclude_category_discount' => isset($post_data['exclude_category_discount']) && $post_data['exclude_category_discount'] === '1',
+        'blocked_roles' => $allowed_roles, // selected roles are blocked
         'enabled' => isset($post_data['enabled']) && $post_data['enabled'] === '1',
     ];
 
@@ -616,7 +704,7 @@ function ms_delete_bxgy_promotion($index) {
 add_action('woocommerce_cart_calculate_fees', 'ms_apply_bxgy_promotions', 20);
 function ms_apply_bxgy_promotions($cart) {
     if (is_admin() && !defined('DOING_AJAX')) return;
-    
+
     // Prevent multiple executions
     static $already_applied = false;
     if ($already_applied) return;
@@ -651,7 +739,12 @@ function ms_apply_bxgy_promotions($cart) {
     $exclude_category_discounts = false;
 
     foreach ($promotions as $promo) {
-        if (!$promo['enabled']) continue;
+        if (empty($promo['enabled'])) continue;
+
+        // Role gate: if current user is not allowed for this promo, skip
+        if (!ms_bxgy_current_user_allowed_for_promo($promo)) {
+            continue;
+        }
 
         // Check if this should apply per line item or across cart
         if (!empty($promo['apply_per_line'])) {
@@ -700,7 +793,7 @@ function ms_apply_bxgy_combined($cart, $promo) {
     }
 
     // Calculate how many times promotion can be applied
-    // CRITICAL FIX: Divide by TOTAL items per cycle (buy + get), not just buy!
+    // Divide by TOTAL items per cycle (buy + get)
     $items_per_application = $promo['buy_quantity'] + $promo['get_quantity'];
     $times_to_apply = floor($total_buy_quantity / $items_per_application);
 
@@ -708,7 +801,6 @@ function ms_apply_bxgy_combined($cart, $promo) {
 
     // Get reward items
     $reward_items = ms_get_reward_items($cart, $promo, $qualifying_items);
-    
     if (empty($reward_items)) return 0;
 
     // Calculate discount
@@ -776,8 +868,7 @@ function ms_apply_bxgy_per_line($cart, $promo) {
             continue; // This line doesn't qualify
         }
 
-        // Calculate applications for this line
-        // CRITICAL FIX: Divide by TOTAL items per cycle (buy + get), not just buy!
+        // Calculate applications for this line (buy + get)
         $items_per_application = $promo['buy_quantity'] + $promo['get_quantity'];
         $line_applications = floor($total_quantity / $items_per_application);
 
@@ -821,7 +912,7 @@ function ms_apply_bxgy_per_line($cart, $promo) {
 }
 
 /**
- * Get qualifying items from cart for buy requirements
+ * Get qualifying items from cart for buy/get requirements
  */
 function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
     $qualifying_items = [];
@@ -855,13 +946,9 @@ function ms_get_qualifying_items($cart, $promo, $context = 'buy') {
         }
         
         // COMPLETE FORMULA: pieces × cart_qty × hold_qty
-        // "By Box(5)" with 1 flavor = 1 × 1 × 5 = 5 items
-        // "3pc" with 3 flavors = 3 × 1 × 1 = 3 items
         $total_quantity = $pieces_count * $quantity * $hold_qty;
 
         // Calculate per-item price (divided by TOTAL including hold_qty)
-        // Line 1: $45 ÷ (1 × 1 × 5) = $9 per item
-        // Line 2: $30 ÷ (3 × 1 × 1) = $10 per item
         $line_total = $cart_item['line_total'];
         $per_item_price = ($pieces_count * $quantity * $hold_qty) > 0 
             ? ($line_total / ($pieces_count * $quantity * $hold_qty)) 
@@ -937,7 +1024,6 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
     if (empty($reward_items)) return 0;
 
     // Sort by PER-ITEM PRICE ascending (cheapest per-item first)
-    // This ensures we apply discount to items with lowest individual price
     usort($reward_items, function($a, $b) {
         return $a['price'] <=> $b['price'];
     });
@@ -953,14 +1039,11 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
         error_log("- Items sorted by: PER-ITEM PRICE (cheapest per-item first)");
     }
 
-    // Distribute discount across items fairly
-    // Take from cheapest per-item price first
+    // Distribute discount across items fairly (cheapest per-item first)
     foreach ($reward_items as $item) {
         if ($remaining_quantity <= 0) break;
 
         $qty_to_discount = min($item['quantity'], $remaining_quantity);
-        
-        // Use the per-item price (already divided by flavors × qty × hold_qty)
         $item_discount = ($item['price'] * $qty_to_discount);
 
         if (current_user_can('manage_options')) {
@@ -982,7 +1065,7 @@ function ms_calculate_bxgy_discount($reward_items, $total_reward_quantity, $prom
                 error_log("    Applied {$promo['discount_value']}% discount: \${$item_discount}");
             }
         }
-        // For 'free' type, 100% discount is already applied
+        // For 'free' type, 100% discount is already applied by taking full per-item price
 
         $discount_amount += $item_discount;
         $remaining_quantity -= $qty_to_discount;
@@ -1023,36 +1106,60 @@ function ms_get_bxgy_label($promo, $times_applied) {
  */
 add_action('woocommerce_before_cart_table', 'ms_display_bxgy_info', 5);
 function ms_display_bxgy_info() {
+
     $promotions = get_option('ms_bxgy_promotions', []);
     if (empty($promotions)) return;
 
     $active_promotions = array_filter($promotions, function($p) {
-        return $p['enabled'];
+        return !empty($p['enabled']);
     });
-
     if (empty($active_promotions)) return;
 
-    // Check if coupons are blocking BOGO
+    // If coupons are applied, BOGO not available
     $coupons_applied = !empty(WC()->cart->get_applied_coupons());
-    
     if ($coupons_applied) {
         echo '<div class="woocommerce-info" style="border-left-color: #d63638;">';
         echo '<strong>⚠️ ' . esc_html__('Note:', 'woocommerce-multiple-selection') . '</strong> ';
         echo esc_html__('BOGO promotions are not available when using coupons. Remove coupons to activate BOGO deals.', 'woocommerce-multiple-selection');
         echo '</div>';
-        return; // Don't show BOGO promotions list if coupons are active
+        return;
     }
+
+    // Only show promos currently valid for the cart AND allowed for the user's role
+    $qualifying_promos = [];
+    foreach ($active_promotions as $promo) {
+
+        if (!ms_bxgy_current_user_allowed_for_promo($promo)) {
+            continue;
+        }
+
+        $qualifying_items = ms_get_qualifying_items(WC()->cart, $promo, 'buy');
+        $total_qty = array_sum(array_column($qualifying_items, 'quantity'));
+        if ($total_qty < (int)$promo['buy_quantity']) {
+            continue;
+        }
+
+        // Use same formula used by application (buy + get)
+        $items_per_app = ((int)$promo['buy_quantity']) + ((int)$promo['get_quantity']);
+        $possible_apps = ($items_per_app > 0) ? floor($total_qty / $items_per_app) : 0;
+
+        if ($possible_apps > 0) {
+            $qualifying_promos[] = $promo;
+        }
+    }
+
+    if (empty($qualifying_promos)) return;
 
     echo '<div class="woocommerce-info ms-bxgy-info">';
     echo '<strong>' . esc_html__('🎁 Active Promotions:', 'woocommerce-multiple-selection') . '</strong>';
     echo '<ul style="margin: 10px 0 0 20px; list-style: disc;">';
 
-    foreach ($active_promotions as $promo) {
+    foreach ($qualifying_promos as $promo) {
         echo '<li><strong>' . esc_html($promo['name']) . '</strong>: ';
-        
+
         // Buy requirement
         echo esc_html__('Buy', 'woocommerce-multiple-selection') . ' ' . esc_html($promo['buy_quantity']) . ' ';
-        
+
         if ($promo['buy_type'] === 'category') {
             $cat = get_term($promo['buy_category_id'], 'product_cat');
             if ($cat && !is_wp_error($cat)) {
@@ -1064,9 +1171,9 @@ function ms_display_bxgy_info() {
                 echo '<em>' . esc_html($product->get_name()) . '</em>';
             }
         }
-        
+
         echo ', ' . esc_html__('Get', 'woocommerce-multiple-selection') . ' ' . esc_html($promo['get_quantity']) . ' ';
-        
+
         // Reward
         if ($promo['get_type'] === 'same') {
             echo esc_html__('of the same item', 'woocommerce-multiple-selection');
@@ -1083,14 +1190,14 @@ function ms_display_bxgy_info() {
                 echo '<em>' . esc_html($product->get_name()) . '</em>';
             }
         }
-        
+
         // Discount
         if ($promo['discount_type'] === 'free') {
             echo ' <strong style="color: #00a32a;">' . esc_html__('FREE', 'woocommerce-multiple-selection') . '</strong>';
         } else {
             echo ' ' . esc_html__('at', 'woocommerce-multiple-selection') . ' <strong>' . esc_html($promo['discount_value']) . '%</strong> ' . esc_html__('off', 'woocommerce-multiple-selection');
         }
-        
+
         echo '</li>';
     }
 
@@ -1163,7 +1270,7 @@ function ms_display_bxgy_in_admin_order($order) {
 /**
  * Debug BXGY calculation on cart page (Admin only)
  */
-add_action('woocommerce_after_cart_table', 'ms_debug_bxgy_calculation');
+// add_action('woocommerce_after_cart_table', 'ms_debug_bxgy_calculation');
 function ms_debug_bxgy_calculation() {
     if (!current_user_can('manage_options')) return;
     
