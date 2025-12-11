@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Multiple Selection Product Type (Dynamic Attribute)
  * Description: Adds a custom product type with repeatable quantity and dynamic attribute (flavor/option) selection, per-flavor stock/backorder logic, and "Notify Me" workflow.
- * Version: 2.16.2
+ * Version: 2.15.33
  * Author: TechiEvolve
  * Author URI: https://techievolve.com/
  * Text Domain: woocommerce-multiple-selection
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Constants & Bootstrap
  * ---------------------------------------------------------------------
  */
-define( 'MS_WC_MULTI_SELECTION_VERSION', '2.16.2' );
+define( 'MS_WC_MULTI_SELECTION_VERSION', '2.15.33' );
 define( 'MS_WC_MULTI_SELECTION_FILE', __FILE__ );
 define( 'MS_WC_MULTI_SELECTION_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MS_WC_MULTI_SELECTION_URL', plugin_dir_url( __FILE__ ) );
@@ -144,84 +144,45 @@ function ms_get_github_token() {
 
 /**
  * ---------------------------------------------------------------------
- * GitHub Auto Updates (FIXED - No More 401 Errors)
+ * GitHub Auto Updates via Plugin Update Checker ---
  * ---------------------------------------------------------------------
  */
-
-// Only initialize update checker if we have a valid token
+// Safe GitHub updater: admin-only, token optional.
 add_action('plugins_loaded', function () {
   if (!is_admin()) return;
 
-  // Get token first - prevents 401 errors
-  $github_token = ms_get_github_token();
-  
-  // If no token, don't even try to check for updates
-  if (empty($github_token)) {
-    return; // STOP HERE - prevents 401 errors
-  }
-
-  // Check if update checker library exists
-  $update_checker_path = __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
-  if (!file_exists($update_checker_path)) {
-    return;
-  }
-
-  // Load the update checker class
   if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
-    require_once $update_checker_path;
+    require_once __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
   }
 
-  try {
-    // Initialize the update checker
-    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
-      'https://github.com/hasiburRmondal/woocommerce-multiple-selection',
-      __FILE__,
-      'multiple-selection-product-type'
-    );
+  $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
+    'https://github.com/hasiburRmondal/woocommerce-multiple-selection',   // <-- put your real repo URL
+    __FILE__,
+    'multiple-selection-product-type'  // your plugin slug/folder name
+  );
 
-    // Set the branch
-    $checker->setBranch('main');
+  // If your repo uses "main":
+  $checker->setBranch('main');
 
-    // Set authentication with token
-    if ($api = $checker->getVcsApi()) {
-      $api->enableReleaseAssets();
-      $api->setAuthentication($github_token);
+  if ($api = $checker->getVcsApi()) {
+    $api->enableReleaseAssets();
+    if (function_exists('ms_get_github_token') && ($t = ms_get_github_token())) {
+      $api->setAuthentication($t);    // token optional for public, required for private
     }
-
-    // Suppress error notices completely
-    add_filter('puc_request_info_result-multiple-selection-product-type', function($result) {
-      if (is_wp_error($result)) {
-        return null; // Return null instead of error
-      }
-      return $result;
-    }, 10, 2);
-
-  } catch (Exception $e) {
-    // Silently catch errors - no user-facing messages
-    error_log('WMSP Update Checker: ' . $e->getMessage());
   }
-}, 999);
+});
 
-// Show info notice only on WMSP pages (not everywhere)
+
 add_action('admin_notices', function () {
-    $screen = get_current_screen();
-    
-    // Only show on WMSP settings pages
-    if (!$screen || !in_array($screen->id, ['toplevel_page_wmsp-type', 'wmsp-type_page_wms-licence'])) {
-        return;
-    }
-
     if (!current_user_can('manage_options')) return;
     if (ms_get_github_token()) return;
 
     $url = admin_url('admin.php?page=wms-licence');
-    echo '<div class="notice notice-info is-dismissible"><p>'
-        . '<strong>WMSP:</strong> '
-        . 'Automatic updates disabled. '
-        . '<a href="' . esc_url($url) . '" class="button button-small">Add GitHub Token</a>'
+    echo '<div class="notice notice-warning"><p>'
+        . esc_html__('WMSP updates are disabled until you add a GitHub token.', 'woocommerce-multiple-selection')
+        . ' <a href="' . esc_url($url) . '">' . esc_html__('Add token now', 'woocommerce-multiple-selection') . '</a>'
         . '</p></div>';
 });
-
 
 
 /**
@@ -3527,8 +3488,8 @@ require_once __DIR__ . '/ms-flavor-sales-report.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-low-stock-alert.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-notify-requests-page.php';
 // require_once plugin_dir_path( __FILE__ ) . 'ms-invoice.php';
-// require_once plugin_dir_path( __FILE__ ) . 'ms-discount.php';
-// require_once plugin_dir_path( __FILE__ ) . 'ms-buy-x-get-y-addon.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-discount.php';
+require_once plugin_dir_path( __FILE__ ) . 'ms-buy-x-get-y-addon.php';
 require_once plugin_dir_path( __FILE__ ) . 'ms-bundle-products.php';
 require_once plugin_dir_path(__FILE__) . 'te-product-cost-price.php';  // for cost price handling
 
