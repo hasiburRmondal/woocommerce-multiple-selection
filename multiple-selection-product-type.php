@@ -180,11 +180,10 @@ add_action('plugins_loaded', function () {
   }
 
   try {
-    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
-      'https://github.com/hasiburRmondal/woocommerce-multiple-selection',
-      __FILE__,
-      'multiple-selection-product-type'
-    );
+$github_token = ms_get_github_token();
+if (empty($github_token)) {
+    return; // STOP - Don't even try
+}
 
     $checker->setBranch('main');
 
