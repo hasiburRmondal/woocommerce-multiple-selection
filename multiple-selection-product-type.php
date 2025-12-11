@@ -144,15 +144,6 @@ function ms_get_github_token() {
 
 /**
  * ---------------------------------------------------------------------
- * GitHub Auto Updates via Plugin Update Checker ---
- * ---------------------------------------------------------------------
- */
-// Safe GitHub updater: admin-only, token optional.
-/**
- * GitHub Auto Updates with Better Error Handling
- */
-/**
- * ---------------------------------------------------------------------
  * GitHub Auto Updates (FIXED - No More 401 Errors)
  * ---------------------------------------------------------------------
  */
@@ -161,7 +152,7 @@ function ms_get_github_token() {
 add_action('plugins_loaded', function () {
   if (!is_admin()) return;
 
-  // Get token first
+  // Get token first - prevents 401 errors
   $github_token = ms_get_github_token();
   
   // If no token, don't even try to check for updates
@@ -175,18 +166,23 @@ add_action('plugins_loaded', function () {
     return;
   }
 
+  // Load the update checker class
   if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
     require_once $update_checker_path;
   }
 
   try {
-$github_token = ms_get_github_token();
-if (empty($github_token)) {
-    return; // STOP - Don't even try
-}
+    // Initialize the update checker
+    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
+      'https://github.com/hasiburRmondal/woocommerce-multiple-selection',
+      __FILE__,
+      'multiple-selection-product-type'
+    );
 
+    // Set the branch
     $checker->setBranch('main');
 
+    // Set authentication with token
     if ($api = $checker->getVcsApi()) {
       $api->enableReleaseAssets();
       $api->setAuthentication($github_token);
@@ -201,7 +197,8 @@ if (empty($github_token)) {
     }, 10, 2);
 
   } catch (Exception $e) {
-    // Silently catch errors
+    // Silently catch errors - no user-facing messages
+    error_log('WMSP Update Checker: ' . $e->getMessage());
   }
 }, 999);
 
@@ -224,6 +221,7 @@ add_action('admin_notices', function () {
         . '<a href="' . esc_url($url) . '" class="button button-small">Add GitHub Token</a>'
         . '</p></div>';
 });
+
 
 
 /**
