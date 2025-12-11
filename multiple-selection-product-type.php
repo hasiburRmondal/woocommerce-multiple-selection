@@ -152,74 +152,78 @@ function ms_get_github_token() {
  * GitHub Auto Updates with Better Error Handling
  */
 /**
- * GitHub Auto Updates with Better Error Handling
+ * ---------------------------------------------------------------------
+ * GitHub Auto Updates (FIXED - No More 401 Errors)
+ * ---------------------------------------------------------------------
  */
+
+// Only initialize update checker if we have a valid token
 add_action('plugins_loaded', function () {
-    if (!is_admin()) return;
+  if (!is_admin()) return;
 
-    $update_checker_path = __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
-    if (!file_exists($update_checker_path)) {
-        return; // Silently return if update checker doesn't exist
+  // Get token first
+  $github_token = ms_get_github_token();
+  
+  // If no token, don't even try to check for updates
+  if (empty($github_token)) {
+    return; // STOP HERE - prevents 401 errors
+  }
+
+  // Check if update checker library exists
+  $update_checker_path = __DIR__ . '/inc/ms-plugin-update-checker/plugin-update-checker.php';
+  if (!file_exists($update_checker_path)) {
+    return;
+  }
+
+  if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
+    require_once $update_checker_path;
+  }
+
+  try {
+    $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
+      'https://github.com/hasiburRmondal/woocommerce-multiple-selection',
+      __FILE__,
+      'multiple-selection-product-type'
+    );
+
+    $checker->setBranch('main');
+
+    if ($api = $checker->getVcsApi()) {
+      $api->enableReleaseAssets();
+      $api->setAuthentication($github_token);
     }
 
-    if (!class_exists('\YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
-        require_once $update_checker_path;
-    }
+    // Suppress error notices completely
+    add_filter('puc_request_info_result-multiple-selection-product-type', function($result) {
+      if (is_wp_error($result)) {
+        return null; // Return null instead of error
+      }
+      return $result;
+    }, 10, 2);
 
-    $github_token = ms_get_github_token();
-    
-    // Don't try to check updates without token (prevents 401 errors)
-    if (empty($github_token)) {
-        return;
-    }
+  } catch (Exception $e) {
+    // Silently catch errors
+  }
+}, 999);
 
-    try {
-        $checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
-            'https://github.com/hasiburRmondal/woocommerce-multiple-selection',
-            __FILE__,
-            'multiple-selection-product-type'
-        );
-
-        $checker->setBranch('main');
-
-        if ($api = $checker->getVcsApi()) {
-            $api->enableReleaseAssets();
-            $api->setAuthentication($github_token);
-        }
-
-        // Suppress error notices
-        add_filter('puc_request_info_result-' . $checker->slug, function($result) {
-            if (is_wp_error($result)) {
-                error_log('WMSP Update Error: ' . $result->get_error_message());
-                return null;
-            }
-            return $result;
-        });
-
-    } catch (Exception $e) {
-        error_log('WMSP Update Checker Error: ' . $e->getMessage());
-    }
-}, 20);
-
-// Show notice only on plugins page
+// Show info notice only on WMSP pages (not everywhere)
 add_action('admin_notices', function () {
     $screen = get_current_screen();
-    if (!$screen || $screen->id !== 'plugins') {
+    
+    // Only show on WMSP settings pages
+    if (!$screen || !in_array($screen->id, ['toplevel_page_wmsp-type', 'wmsp-type_page_wms-licence'])) {
         return;
     }
 
-    if (!current_user_can('manage_options') || ms_get_github_token()) {
-        return;
-    }
+    if (!current_user_can('manage_options')) return;
+    if (ms_get_github_token()) return;
 
     $url = admin_url('admin.php?page=wms-licence');
-    echo '<div class="notice notice-info is-dismissible">
-        <p>
-            <strong>WMSP Updates:</strong> 
-            GitHub token required for automatic updates. 
-            <a href="' . esc_url($url) . '" class="button button-small">Add Token</a>
-        </p>
-    </div>';
+    echo '<div class="notice notice-info is-dismissible"><p>'
+        . '<strong>WMSP:</strong> '
+        . 'Automatic updates disabled. '
+        . '<a href="' . esc_url($url) . '" class="button button-small">Add GitHub Token</a>'
+        . '</p></div>';
 });
 
 
